@@ -414,7 +414,8 @@ private fun ReelScreen(
                 onValueChange = { dragging = true; positionMs = it.toLong() },
                 onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
                 valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                modifier = Modifier.fillMaxWidth(),
+                // Keep clear of the action column on the right.
+                modifier = Modifier.fillMaxWidth().padding(end = 64.dp),
             )
         }
         reel.music?.let { if (showMusic) MusicSheet(it, onDismiss = { showMusic = false }) }

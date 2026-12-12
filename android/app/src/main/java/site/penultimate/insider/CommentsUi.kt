@@ -77,8 +77,9 @@ internal fun CommentsSheet(reel: ReelInfo, onDismiss: () -> Unit) {
                 throw e
             } catch (e: Exception) {
                 error = messageFor(e)
+            } finally {
+                loading = false
             }
-            loading = false
         }
     }
 

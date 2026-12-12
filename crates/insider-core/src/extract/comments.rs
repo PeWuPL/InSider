@@ -88,10 +88,14 @@ pub(crate) async fn fetch_page<F: Fetcher>(
         return Err(ReelError::LoginRequired);
     }
     let lsd = lsd_token(&page.body).ok_or(ReelError::ParseFailed)?;
-    let csrf = csrf_token(&page.body).unwrap_or_else(|| {
-        tracing::warn!("no csrf_token in the start page; sending an empty X-CSRFToken");
-        String::new()
-    });
+    // The cookie is what Instagram checks the header against; the page copy is a fallback.
+    let csrf = f
+        .cookie("csrftoken")
+        .or_else(|| csrf_token(&page.body))
+        .unwrap_or_else(|| {
+            tracing::warn!("no csrf token in the cookies or the start page; sending an empty one");
+            String::new()
+        });
     let headers = [
         ("X-IG-App-ID", WEB_APP_ID),
         ("X-FB-LSD", lsd.as_str()),
@@ -117,6 +121,8 @@ pub(crate) async fn fetch_page<F: Fetcher>(
 }
 
 /// A 200 answer that carries an error instead of data: login walls and throttling.
+/// Only known Instagram messages count; anything else stays a parse failure so a
+/// changed query is not mistaken for a login wall or a rate limit.
 fn error_body(doc: &Value) -> Option<ReelError> {
     let text = [
         doc.get("error"),
@@ -131,9 +137,16 @@ fn error_body(doc: &Value) -> Option<ReelError> {
     .collect::<Vec<_>>()
     .join(" ")
     .to_lowercase();
-    if doc.get("require_login").and_then(Value::as_bool) == Some(true) || text.contains("login") {
+    if doc.get("require_login").and_then(Value::as_bool) == Some(true)
+        || text.contains("login_required")
+        || text.contains("log in")
+        || text.contains("login required")
+    {
         Some(ReelError::LoginRequired)
-    } else if text.contains("rate") || text.contains("wait") || text.contains("too many") {
+    } else if text.contains("please wait a few minutes")
+        || text.contains("rate limit")
+        || text.contains("too many")
+    {
         Some(ReelError::RateLimited)
     } else {
         None
@@ -188,6 +201,15 @@ mod tests {
         ] {
             assert_eq!(parse_response(body).unwrap_err(), ReelError::ParseFailed);
         }
+    }
+
+    #[test]
+    fn unrelated_words_are_not_mistaken_for_errors() {
+        assert_eq!(
+            parse_response("{\"message\":\"Could not generate a moderate separate await\"}")
+                .unwrap_err(),
+            ReelError::ParseFailed
+        );
     }
 
     #[test]

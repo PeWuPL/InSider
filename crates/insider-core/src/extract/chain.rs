@@ -97,6 +97,11 @@ pub(crate) trait Fetcher {
         headers: &[(&str, &str)],
         body: String,
     ) -> Result<HttpResponse, ReelError>;
+
+    /// Value of a cookie this fetcher holds for instagram.com (none by default).
+    fn cookie(&self, _name: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Maps a non-success HTTP status to an error.
@@ -199,6 +204,7 @@ fn strip_query(url: &str) -> &str {
 
 pub(crate) struct ReqwestFetcher {
     client: reqwest::Client,
+    jar: std::sync::Arc<reqwest::cookie::Jar>,
 }
 
 impl ReqwestFetcher {
@@ -217,6 +223,7 @@ impl ReqwestFetcher {
         .with_no_client_auth();
         // Offer h2 like a browser: Instagram answers HTTP/1.1-only clients differently (429 + login redirect on some networks).
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .connect_timeout(Duration::from_secs(10))
@@ -224,12 +231,12 @@ impl ReqwestFetcher {
             .redirect(reqwest::redirect::Policy::limited(5))
             .gzip(true)
             // Keep the anonymous cookies (csrftoken) Instagram sets on a first visit.
-            .cookie_store(true)
+            .cookie_provider(jar.clone())
             .build()
             .map_err(|e| ReelError::Network {
                 detail: e.to_string(),
             })?;
-        Ok(Self { client })
+        Ok(Self { client, jar })
     }
 }
 
@@ -276,6 +283,17 @@ impl super::verify::RangeFetcher for ReqwestFetcher {
 }
 
 impl Fetcher for ReqwestFetcher {
+    fn cookie(&self, name: &str) -> Option<String> {
+        use reqwest::cookie::CookieStore;
+        let url = reqwest::Url::parse("https://www.instagram.com/").ok()?;
+        let header = self.jar.cookies(&url)?;
+        header.to_str().ok()?.split("; ").find_map(|kv| {
+            kv.split_once('=')
+                .filter(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        })
+    }
+
     async fn post_form(
         &self,
         url: &str,
@@ -607,8 +625,6 @@ mod tests {
             .await
             .unwrap();
         println!("{r:?}");
-        println!("MUSIC {:?}", r.music);
-        println!("COMMENTS {} of {:?}", r.comments.len(), r.comment_count);
         assert!(r.video_url.starts_with("https://"));
         // Full path incl. the duration check on the real file.
         let full = crate::fetch_reel("https://www.instagram.com/reel/Dgx01AvN394/?avpt=x".into())
