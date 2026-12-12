@@ -35,12 +35,12 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 - Import decrypts and validates version/schema before touching the database; a wrong key or corrupted blob fails with a clear error and changes nothing. A successful import is one transaction, merged by shortcode (re-import is safe).
 - Keys are zeroized and never logged. Ship test vectors with the first version.
 
-## Comments
-- Read-only: a "Comments" action on the player opens a bottom sheet with the reel's public comments (author, text, like count, time), newest or top first as Instagram returns them.
-- **Feasibility is unverified.** The logged-out page JSON used by `PageExtractor` (see [EXTRACTION.md](EXTRACTION.md)) may contain no comments, or only a handful; full lists usually need a login or a GraphQL endpoint that is rate limited. Spike first: check live which source returns comments without login. If none does, ship what is available (e.g. the top few) or close the milestone as not feasible. The app never logs in or bypasses authentication.
-- `ReelInfo` gains an optional `comments` list (`author`, `text`, `like_count`, `created_at`); the extractor fills it when the source has it, and the UI hides the action when it is empty.
+## Comments (done)
+- Read-only: a "Comments" action on the player opens a bottom sheet with the reel's top-level comments (author, text, likes, age).
+- **Verified live (2026-12-12, logged out):** the reel page JSON has a `comments_connection` next to the media object, plus `comment_count`. It is a first batch only (a reel with 9 comments returned 8 usable ones); `page_info.has_next_page` was false. More than the first batch would need a paginated endpoint, which is not used. The sheet says "Showing N of M" when the list is partial. The app never logs in or bypasses authentication.
+- `ReelInfo.comments` (`Comment{author, text, like_count, created_at}`) and `ReelInfo.comment_count` are filled by `PageExtractor`; the embed and OG extractors leave them empty. The action is hidden when the list is empty.
 - Comments are fetched with the reel, not stored; they are not part of the export.
-- Posting, liking or replying is out of scope (needs a login).
+- Replies, posting, liking and pagination are out of scope.
 
 ## Crates / libraries to add when needed
 `rusqlite` (bundled), `chacha20poly1305`, `argon2`, `hex`, `getrandom`, `zeroize`; Android: `androidx.work:work-runtime-ktx`.

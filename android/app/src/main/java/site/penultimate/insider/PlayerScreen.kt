@@ -273,6 +273,7 @@ private fun ReelScreen(
     var liked by rememberSaveable { mutableStateOf(false) }
     var showVolume by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
+    var showComments by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(player.volume) }
     val context = LocalContext.current
     val savedCodes by lib.savedCodes.collectAsStateWithLifecycle()
@@ -351,6 +352,11 @@ private fun ReelScreen(
                     tint = if (liked) Color(0xFFFF3B5C) else Color.White,
                 )
             }
+            if (reel.comments.isNotEmpty()) {
+                ActionButton(onClick = { showComments = true }, label = "Comments") {
+                    Icon(CommentIcon, null, tint = Color.White)
+                }
+            }
             ActionButton(onClick = { showSave = true }, label = "Save") {
                 Icon(if (isSaved) BookmarkIcon else BookmarkBorderIcon, null, tint = Color.White)
             }
@@ -400,6 +406,7 @@ private fun ReelScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        if (showComments) CommentsSheet(reel, onDismiss = { showComments = false })
         if (showSave) SaveSheet(reel, lib, onDismiss = { showSave = false })
     }
 }

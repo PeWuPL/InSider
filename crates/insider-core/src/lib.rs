@@ -19,6 +19,20 @@ pub struct ReelInfo {
     pub author: Option<String>,
     /// Duration advertised by the page, in milliseconds (checked against the file).
     pub duration_ms: Option<u64>,
+    /// Total comment count reported by the page (may exceed `comments.len()`).
+    pub comment_count: Option<u64>,
+    /// Comments the logged-out page embeds (a first batch only); empty when none.
+    pub comments: Vec<Comment>,
+}
+
+/// A top-level comment on a reel. Never stored or exported (see docs/FEATURES.md).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Comment {
+    pub author: Option<String>,
+    pub text: String,
+    pub like_count: u64,
+    /// Unix time in seconds.
+    pub created_at: Option<u64>,
 }
 
 /// Extracts the shortcode from `https://www.instagram.com/reel/<code>/...`.

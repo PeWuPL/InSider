@@ -349,6 +349,8 @@ mod tests {
                     caption: None,
                     author: None,
                     duration_ms: None,
+                    comment_count: None,
+                    comments: vec![],
                 })
             } else {
                 Err(ReelError::ParseFailed)
@@ -518,6 +520,7 @@ mod tests {
             .await
             .unwrap();
         println!("{r:?}");
+        println!("COMMENTS {} of {:?}", r.comments.len(), r.comment_count);
         assert!(r.video_url.starts_with("https://"));
         // Full path incl. the duration check on the real file.
         let full = crate::fetch_reel("https://www.instagram.com/reel/Dgx01AvN394/?avpt=x".into())

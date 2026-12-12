@@ -329,6 +329,8 @@ mod tests {
             caption: Some("cap".into()),
             author: Some("someone".into()),
             duration_ms: Some(1000),
+            comment_count: None,
+            comments: vec![],
         }
     }
 

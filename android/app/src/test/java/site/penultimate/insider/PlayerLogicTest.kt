@@ -60,4 +60,20 @@ class PlayerLogicTest {
         assertNull(incomingText(Intent.ACTION_SEND, null, "  "))
         assertNull(incomingText(null, null, null))
     }
+
+    @Test fun commentAgeIsCompact() {
+        assertEquals("now", formatAge(1_000, 1_030))
+        assertEquals("5m", formatAge(1_000, 1_300))
+        assertEquals("3h", formatAge(0, 3 * 3_600 + 5))
+        assertEquals("2d", formatAge(0, 2 * 86_400))
+        assertEquals("2w", formatAge(0, 15 * 86_400))
+        assertEquals("1y", formatAge(0, 366 * 86_400))
+        assertEquals("now", formatAge(2_000, 1_000)) // clock skew
+    }
+
+    @Test fun commentsSummaryShowsPartialLists() {
+        assertEquals("1 comment", commentsSummary(1, 1))
+        assertEquals("8 comments", commentsSummary(8, null))
+        assertEquals("Showing 8 of 120 comments", commentsSummary(8, 120))
+    }
 }
