@@ -4,7 +4,7 @@ Personal Android app that plays **public** Instagram reels without a login, pop-
 Rust core (fetch + parse) → UniFFI → Kotlin/Compose UI → Media3 ExoPlayer.
 
 ## Status
-- Working: paste a reel link, InSider strips tracking params (`?si=`, `igsh`, `utm_*`), resolves the video through the Rust extractor chain, and plays it with seek bar, author and caption. Played length is checked against the advertised one to catch cut-short or login-gated streams.
+- Working: paste a reel link, InSider strips tracking params (`?si=`, `igsh`, `utm_*`), resolves the video through the Rust extractor chain, and plays it fullscreen with like, share and volume controls, a seek bar, author and caption. Played length is checked against the advertised one to catch cut-short or login-gated streams.
 - Planned: opening reel links from other apps, saved reels and collections, downloads, encrypted export/import. See the [Roadmap](docs/ROADMAP.md) and [planned features](docs/FEATURES.md).
 - Only public reels work. Extraction relies on Instagram's page markup and may break when it changes.
 
