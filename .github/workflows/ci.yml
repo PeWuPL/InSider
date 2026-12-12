@@ -62,8 +62,9 @@ jobs:
       - name: Android SDK packages
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses >/dev/null || true
-          "$SDKM" "ndk;$NDK_VERSION" "$ANDROID_PLATFORM" "build-tools;36.0.0" >/dev/null
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;$NDK_VERSION" "$ANDROID_PLATFORM" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v4
       - name: Native libs + Kotlin bindings
         run: ./scripts/build-android.sh
