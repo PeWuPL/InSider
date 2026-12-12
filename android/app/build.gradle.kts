@@ -46,7 +46,6 @@ dependencies {
     implementation(libs.media3.ui.compose)
     implementation(libs.coroutines)
     implementation(libs.okhttp)
-    implementation(libs.okhttp.doh) // temporary: ReelProbe
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
     testImplementation(libs.junit)
