@@ -44,5 +44,8 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui.compose)
     implementation(libs.coroutines)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.lifecycle.runtime.compose)
+    testImplementation(libs.junit)
     implementation("${libs.jna.get()}@aar")
 }
