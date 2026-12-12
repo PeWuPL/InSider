@@ -9,4 +9,4 @@
 8. Encrypted export/import
 9. Caching, error UX, hardening
 
-Details for 5–8: [FEATURES.md](FEATURES.md).
+Details for 5–8: [FEATURES.md](FEATURES.md). Releases: [RELEASING.md](RELEASING.md).

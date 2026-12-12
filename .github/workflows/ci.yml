@@ -2,6 +2,8 @@ name: CI
 on:
   pull_request:
     branches: [development, production]
+  push:
+    branches: [development, production] # debug APK artifact; production also publishes a release
   schedule:
     - cron: "0 5 * * 1" # weekly: new advisories appear without code changes
   workflow_dispatch:
@@ -53,6 +55,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # scripts/version.sh counts commits; a shallow clone lowers the version
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
@@ -86,13 +90,117 @@ jobs:
         with:
           # Let PR runs write the Gradle cache too (default: only the default branch).
           cache-read-only: false
+      - name: Restore debug signing key
+        # Same key on every run, so testers can update the APK over an older build.
+        # Without the secret Gradle generates a throwaway key (updates then need an uninstall).
+        if: github.event_name != 'pull_request'
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not set - the APK is signed with a new key"
+          fi
       - name: Native libs + Kotlin bindings
         run: ./scripts/build-android.sh
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: |
+          export APP_VERSION_NAME="$(../scripts/version.sh)"
+          export APP_VERSION_CODE="$(git rev-list --count HEAD)"
+          ./gradlew assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: insider-debug-apk
+          name: insider-debug-apk-${{ github.sha }}
           path: android/app/build/outputs/apk/debug/*.apk
-          retention-days: 7
+          retention-days: 14
+          if-no-files-found: error
+
+  # Signed release APK with its own keystore; only for the production branch.
+  android-release:
+    name: android-release
+    if: github.ref == 'refs/heads/production' && github.event_name != 'pull_request' && github.event_name != 'schedule'
+    permissions:
+      contents: write # creates the GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # scripts/version.sh counts commits; a shallow clone lowers the version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android
+          # Also save from PR runs so the next push reuses the native build.
+          save-if: true
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-ndk }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - name: Cache Android SDK packages
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+            /usr/local/lib/android/sdk/platforms/android-37.2
+            /usr/local/lib/android/sdk/build-tools/36.0.0
+          key: android-sdk-${{ env.NDK_VERSION }}-${{ env.ANDROID_PLATFORM }}-bt36.0.0
+      - name: Android SDK packages
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;$NDK_VERSION" "$ANDROID_PLATFORM" "build-tools;36.0.0"
+      - name: Export NDK path
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Let PR runs write the Gradle cache too (default: only the default branch).
+          cache-read-only: false
+      - name: Restore release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 secret is not set - refusing to build an unsigned release"
+            exit 1
+          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Native libs + Kotlin bindings
+        run: ./scripts/build-android.sh
+      - name: Build release APK
+        working-directory: android
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          export APP_VERSION_NAME="$(../scripts/version.sh)"
+          export APP_VERSION_CODE="$(git rev-list --count HEAD)"
+          ./gradlew assembleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: insider-release-apk-${{ github.sha }}
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 90
+          if-no-files-found: error
+      - name: Publish GitHub Release
+        # Tag v<version> (from git history) with the signed APK attached; a re-run updates the same release.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(scripts/version.sh)"
+          cp android/app/build/outputs/apk/release/app-release.apk "insider-$VERSION.apk"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "insider-$VERSION.apk" --clobber
+          else
+            gh release create "v$VERSION" "insider-$VERSION.apk" \
+              --target "$GITHUB_SHA" --title "InSider $VERSION" --generate-notes
+          fi
