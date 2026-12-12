@@ -464,5 +464,10 @@ mod tests {
             s.add_to_collection("nope".into(), c.id),
             Err(StoreError::NotFound)
         );
+        s.save_reel(reel("A")).unwrap();
+        assert_eq!(
+            s.add_to_collection("A".into(), 999),
+            Err(StoreError::NotFound)
+        );
     }
 }

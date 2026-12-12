@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.insider_core.Collection
 import uniffi.insider_core.ReelInfo
@@ -53,16 +54,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() = run {}
 
+    private val reloadLock = kotlinx.coroutines.sync.Mutex()
+
     private suspend fun reload() {
         try {
-            withContext(Dispatchers.IO) {
+            reloadLock.withLock { withContext(Dispatchers.IO) {
                 val collections = store.listCollections()
                 // A deleted collection must not leave the list filtered by it.
                 val filter = _filter.value?.takeIf { id -> collections.any { it.id == id } }
                 _filter.value = filter
                 _collections.value = collections
                 _saved.value = store.listSaved(filter)
-            }
+            } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -71,8 +74,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Memberships of [shortcode] (empty when unsaved), for the save sheet. */
-    suspend fun membershipsOf(shortcode: String): Pair<Boolean, Set<Long>> = withContext(Dispatchers.IO) {
-        store.isSaved(shortcode) to store.collectionsOf(shortcode).toSet()
+    suspend fun membershipsOf(shortcode: String): Pair<Boolean, Set<Long>>? = try {
+        withContext(Dispatchers.IO) { store.isSaved(shortcode) to store.collectionsOf(shortcode).toSet() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        _message.value = storeMessageFor(e)
+        null
     }
 
     /** Saves [reel] (if needed) and makes its collection memberships exactly [collectionIds]. */

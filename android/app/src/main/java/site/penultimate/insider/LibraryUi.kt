@@ -38,8 +38,10 @@ internal fun SaveSheet(reel: ReelInfo, lib: LibraryViewModel, onDismiss: () -> U
     var newName by remember { mutableStateOf("") }
 
     LaunchedEffect(reel.shortcode) {
-        val (isSaved, ids) = lib.membershipsOf(reel.shortcode)
-        saved = isSaved; selected = ids; loaded = true
+        lib.dismissMessage()
+        lib.membershipsOf(reel.shortcode)?.let { (isSaved, ids) ->
+            saved = isSaved; selected = ids; loaded = true
+        }
     }
 
     ModalBottomSheet(onDismissRequest = { lib.dismissMessage(); onDismiss() }) {
@@ -73,8 +75,7 @@ internal fun SaveSheet(reel: ReelInfo, lib: LibraryViewModel, onDismiss: () -> U
                     IconButton(
                         enabled = newName.isNotBlank(),
                         onClick = {
-                            lib.createCollection(newName) { id -> selected = selected + id }
-                            newName = ""
+                            lib.createCollection(newName) { id -> selected = selected + id; newName = "" }
                         },
                     ) { Icon(Icons.Default.Add, contentDescription = "Create collection") }
                 },

@@ -147,15 +147,17 @@ private fun HomeScreen(
         verticalArrangement = if (hasLibrary) Arrangement.Top else Arrangement.Center,
     ) {
         item { Header(link, onLinkChange, onPaste, state, onGo, loading, ::go, clipboard, scope) }
+        message?.let {
+            item {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable(onClick = onDismissMessage))
+            }
+        }
         if (hasLibrary) {
             item {
                 Spacer(Modifier.height(24.dp))
                 Text("Saved", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 CollectionChips(collections, filter, onFilter, onRename, onDeleteCollection)
-                message?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable(onClick = onDismissMessage))
-                }
             }
             if (saved.isEmpty()) {
                 item {
