@@ -25,30 +25,35 @@ pub(crate) enum EmbedError {
 }
 
 pub(crate) fn parse_embed(html: &str, shortcode: &str) -> Result<ReelInfo, EmbedError> {
-    let Some(root) = find_json(html) else {
+    let docs = find_json(html);
+    let Some(media) = docs.iter().find_map(|d| find_key(d, "shortcode_media")) else {
         return Err(if looks_gated(html) {
             EmbedError::LoginRequired
         } else {
             EmbedError::Malformed
         });
     };
-    let media = find_key(&root, "shortcode_media").ok_or(EmbedError::Malformed)?;
     if media.is_null() {
         // Gated/removed posts come back with a null media object.
         return Err(EmbedError::LoginRequired);
     }
-    let is_video = media.get("is_video").and_then(Value::as_bool);
+    // Guard against a cached/redirected page for a different post.
+    if let Some(code) = media.get("shortcode").and_then(Value::as_str)
+        && code != shortcode
+    {
+        return Err(EmbedError::Malformed);
+    }
     let video_url = media
         .get("video_url")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
-    let video_url = match (is_video, video_url) {
-        (Some(false), _) | (None, None) => return Err(EmbedError::NotVideo),
-        (_, Some(u)) => u.to_string(),
-        (Some(true), None) => return Err(EmbedError::Malformed),
+    let video_url = match (media.get("is_video").and_then(Value::as_bool), video_url) {
+        (Some(false), _) => return Err(EmbedError::NotVideo),
+        (Some(true), Some(u)) => u.to_string(),
+        _ => return Err(EmbedError::Malformed),
     };
     let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
-    let thumbnail_url = text(media.get("display_url")).or_else(|| text(media.get("thumbnail_src")));
+    let thumbnail_url = text(media.get("thumbnail_src")).or_else(|| text(media.get("display_url")));
     let caption =
         text(media.pointer("/edge_media_to_caption/edges/0/node/text")).filter(|s| !s.is_empty());
     let author = text(media.pointer("/owner/username"));
@@ -65,28 +70,29 @@ fn looks_gated(html: &str) -> bool {
     html.contains("/accounts/login") || html.contains("Log in to see")
 }
 
-/// Locate the embedded JSON document, trying each known shape.
-fn find_json(html: &str) -> Option<Value> {
+/// Collect every embedded JSON document, trying each known shape.
+fn find_json(html: &str) -> Vec<Value> {
+    let mut out = Vec::new();
     const CTX: &str = "\"contextJSON\":";
-    if let Some(i) = html.find(CTX) {
+    for (i, _) in html.match_indices(CTX) {
         let rest = html[i + CTX.len()..].trim_start();
         if let Some(Ok(Value::String(s))) = first_value(rest)
             && let Ok(v) = serde_json::from_str(&s)
         {
-            return Some(v);
+            out.push(v);
         }
     }
     const ADD: &str = "__additionalDataLoaded(";
-    if let Some(i) = html.find(ADD) {
+    for (i, _) in html.match_indices(ADD) {
         let rest = &html[i + ADD.len()..];
-        // Skip the `'extra',` first argument.
+        // Skip the first (quoted name) argument; the payload starts at the next `{`.
         if let Some(c) = rest.find(',')
             && let Some(Ok(v)) = first_value(rest[c + 1..].trim_start())
         {
-            return Some(v);
+            out.push(v);
         }
     }
-    None
+    out
 }
 
 fn first_value(s: &str) -> Option<Result<Value, serde_json::Error>> {
@@ -169,5 +175,31 @@ mod tests {
             EmbedError::Malformed
         );
         assert_eq!(parse_embed("", "Cx").unwrap_err(), EmbedError::Malformed);
+    }
+
+    #[test]
+    fn null_media_and_missing_media_are_gated() {
+        let null = "<script>__additionalDataLoaded('extra',{\"shortcode_media\":null});</script>";
+        assert_eq!(
+            parse_embed(null, "C").unwrap_err(),
+            EmbedError::LoginRequired
+        );
+        let none = "<script>__additionalDataLoaded('extra',null);</script><a href=\"/accounts/login/\">x</a>";
+        assert_eq!(
+            parse_embed(none, "C").unwrap_err(),
+            EmbedError::LoginRequired
+        );
+    }
+
+    #[test]
+    fn skips_unrelated_blocks_and_wrong_shortcode() {
+        let html = format!(
+            "<script>__additionalDataLoaded('other',{{\"a\":1}});</script>{REEL_ADDITIONAL}"
+        );
+        assert!(parse_embed(&html, "Cabc123").is_ok());
+        assert_eq!(
+            parse_embed(REEL, "Cother").unwrap_err(),
+            EmbedError::Malformed
+        );
     }
 }
