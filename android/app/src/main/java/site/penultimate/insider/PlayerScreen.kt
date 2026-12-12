@@ -1,25 +1,56 @@
 package site.penultimate.insider
 
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.ContentFrame
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -30,56 +61,116 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val warning by vm.warning.collectAsStateWithLifecycle()
     var link by rememberSaveable { mutableStateOf("") }
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.setForeground(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.setForeground(false) }
 
+    when (val s = state) {
+        is UiState.Ready -> {
+            BackHandler { vm.close() }
+            ReelScreen(s.reel, link, vm.reelPlayer.player, warning, onClose = vm::close)
+        }
+        else -> HomeScreen(
+            link = link,
+            onLinkChange = { link = it },
+            state = s,
+            onGo = { vm.load(link) },
+        )
+    }
+}
+
+@Composable
+private fun HomeScreen(link: String, onLinkChange: (String) -> Unit, state: UiState, onGo: () -> Unit) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val loading = state == UiState.Loading
+    fun go() { if (link.isNotBlank() && !loading) onGo() }
+
     Column(
-        Modifier.fillMaxSize().systemBarsPadding().padding(16.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
+        Logo(Modifier.size(96.dp))
+        Spacer(Modifier.height(16.dp))
+        Text("InSider", style = MaterialTheme.typography.displaySmall)
+        Text(
+            "Watch public Instagram reels without logging in.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(32.dp))
         OutlinedTextField(
             value = link,
-            onValueChange = { link = it },
-            label = { Text("Reel link") },
+            onValueChange = onLinkChange,
+            placeholder = { Text("Paste a reel link") },
             singleLine = true,
+            shape = RoundedCornerShape(50),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { go() }),
+            trailingIcon = {
+                if (link.isBlank()) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)?.text?.toString()?.let { onLinkChange(it.trim()) }
+                        }
+                    }) { Text("Paste") }
+                } else {
+                    IconButton(onClick = { go() }, enabled = !loading) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Play")
+                    }
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                scope.launch {
-                    clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }
-                        ?.getItemAt(0)?.text?.toString()?.let { link = it.trim() }
-                }
-            }) { Text("Paste") }
-            Button(onClick = { vm.load(link) }, enabled = link.isNotBlank() && state != UiState.Loading) {
-                Text("Play")
-            }
-        }
-        when (val s = state) {
-            UiState.Idle -> Text("Paste an Instagram reel link to play it.")
-            UiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+        Spacer(Modifier.height(16.dp))
+        when (state) {
+            UiState.Loading -> CircularProgressIndicator()
             is UiState.Error -> {
-                Text(s.message, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { vm.load(link) }) { Text("Retry") }
+                Text(state.message, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                TextButton(onClick = { go() }) { Text("Retry") }
             }
-            is UiState.Ready -> {
-                warning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                ReelView(s.reel, vm.reelPlayer.player)
-            }
+            else -> {}
         }
+    }
+}
+
+/** App logo: a gradient rounded square with a play triangle. */
+@Composable
+private fun Logo(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                listOf(Color(0xFFFEDA77), Color(0xFFF58529), Color(0xFFDD2A7B), Color(0xFF8134AF)),
+                start = Offset(0f, size.height), end = Offset(size.width, 0f),
+            ),
+            size = size,
+            cornerRadius = CornerRadius(size.width * 0.28f),
+        )
+        val w = size.width
+        val tri = Path().apply {
+            moveTo(w * 0.40f, w * 0.30f)
+            lineTo(w * 0.72f, w * 0.50f)
+            lineTo(w * 0.40f, w * 0.70f)
+            close()
+        }
+        drawPath(tri, Color.White)
     }
 }
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @Composable
-private fun ReelView(reel: ReelInfo, player: Player) {
+private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: String?, onClose: () -> Unit) {
     var playing by remember { mutableStateOf(player.isPlaying) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
+    var liked by rememberSaveable { mutableStateOf(false) }
+    var showVolume by remember { mutableStateOf(false) }
+    var volume by remember { mutableFloatStateOf(player.volume) }
+    val context = LocalContext.current
 
     DisposableEffect(player) {
         val l = object : Player.Listener {
@@ -100,27 +191,130 @@ private fun ReelView(reel: ReelInfo, player: Player) {
         }
     }
 
-    PlayerSurface(
-        player = player,
-        modifier = Modifier.fillMaxWidth().aspectRatio(9f / 16f)
-            .clickable { if (player.isPlaying) player.pause() else player.play() },
-    )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { if (playing) player.pause() else player.play() }) {
-            Text(if (playing) "Pause" else "Play")
-        }
-        Slider(
-            value = positionMs.toFloat(),
-            onValueChange = { dragging = true; positionMs = it.toLong() },
-            onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
-            valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-            modifier = Modifier.weight(1f),
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        ContentFrame(
+            player = player,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Fit,
         )
-        Text("${formatTime(positionMs)} / ${formatTime(durationMs)}")
+        // Tap anywhere on the video to pause / resume.
+        Box(
+            Modifier.fillMaxSize().clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null,
+            ) { if (player.isPlaying) player.pause() else player.play() },
+        )
+        if (!playing) {
+            Icon(
+                Icons.Default.PlayArrow, contentDescription = "Paused",
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.align(Alignment.Center).size(72.dp)
+                    .clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)),
+            )
+        }
+
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp)
+                .background(Color.Black.copy(alpha = 0.4f), CircleShape),
+        ) { Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White) }
+
+        // Right-side actions.
+        Column(
+            Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            ActionButton(onClick = { liked = !liked }, label = if (liked) "Unlike" else "Like") {
+                Icon(
+                    if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null,
+                    tint = if (liked) Color(0xFFFF3B5C) else Color.White,
+                )
+            }
+            ActionButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, link)
+                }
+                context.startActivity(Intent.createChooser(send, null))
+            }, label = "Share") { Icon(Icons.Default.Share, null, tint = Color.White) }
+            if (showVolume) {
+                // Vertical slider: a horizontal one rotated by -90°, laid out with swapped size.
+                Box(Modifier.height(140.dp).width(40.dp), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = volume,
+                        onValueChange = { volume = it; player.volume = it },
+                        modifier = Modifier.width(140.dp).rotate(-90f),
+                    )
+                }
+            }
+            ActionButton(onClick = { showVolume = !showVolume }, label = "Volume") {
+                Icon(if (volume <= 0f) MuteIcon else VolumeIcon, null, tint = Color.White)
+            }
+        }
+
+        // Bottom: info, warning and seek bar.
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().navigationBarsPadding()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                .padding(start = 16.dp, end = 72.dp, top = 32.dp, bottom = 8.dp),
+        ) {
+            warning?.let { Text(it, color = MaterialTheme.colorScheme.errorContainer) }
+            reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White) }
+            reel.caption?.let {
+                Text(it, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Slider(
+                    value = positionMs.toFloat(),
+                    onValueChange = { dragging = true; positionMs = it.toLong() },
+                    onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
+                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${formatTime(positionMs)} / ${formatTime(durationMs)}",
+                    color = Color.White, style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
     }
-    reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-    reel.caption?.let { Text(it) }
 }
+
+@Composable
+private fun ActionButton(onClick: () -> Unit, label: String, icon: @Composable () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp).background(Color.Black.copy(alpha = 0.4f), CircleShape)
+            .semantics { contentDescription = label },
+    ) { icon() }
+}
+
+private val VolumeIcon: ImageVector = ImageVector.Builder(
+    "Volume", 24.dp, 24.dp, 24f, 24f,
+).apply {
+    path(fill = SolidColor(Color.Black), pathFillType = PathFillType.NonZero) {
+        moveTo(3f, 9f); horizontalLineToRelative(4f); lineToRelative(5f, -5f); verticalLineToRelative(16f)
+        lineToRelative(-5f, -5f); horizontalLineTo(3f); close()
+        moveTo(16.5f, 12f); curveToRelative(0f, -1.77f, -1.02f, -3.29f, -2.5f, -4.03f)
+        verticalLineToRelative(8.05f); curveToRelative(1.48f, -0.73f, 2.5f, -2.25f, 2.5f, -4.02f); close()
+        moveTo(14f, 3.23f); verticalLineToRelative(2.06f); curveToRelative(2.89f, 0.86f, 5f, 3.54f, 5f, 6.71f)
+        reflectiveCurveToRelative(-2.11f, 5.85f, -5f, 6.71f); verticalLineToRelative(2.06f)
+        curveToRelative(4.01f, -0.91f, 7f, -4.49f, 7f, -8.77f); reflectiveCurveToRelative(-2.99f, -7.86f, -7f, -8.77f); close()
+    }
+}.build()
+
+private val MuteIcon: ImageVector = ImageVector.Builder(
+    "Mute", 24.dp, 24.dp, 24f, 24f,
+).apply {
+    path(fill = SolidColor(Color.Black), pathFillType = PathFillType.NonZero) {
+        moveTo(3f, 9f); horizontalLineToRelative(4f); lineToRelative(5f, -5f); verticalLineToRelative(16f)
+        lineToRelative(-5f, -5f); horizontalLineTo(3f); close()
+        moveTo(16.3f, 9.7f); lineToRelative(1.4f, -1.4f); lineToRelative(2.3f, 2.3f); lineToRelative(2.3f, -2.3f)
+        lineToRelative(1.4f, 1.4f); lineToRelative(-2.3f, 2.3f); lineToRelative(2.3f, 2.3f); lineToRelative(-1.4f, 1.4f)
+        lineToRelative(-2.3f, -2.3f); lineToRelative(-2.3f, 2.3f); lineToRelative(-1.4f, -1.4f)
+        lineToRelative(2.3f, -2.3f); close()
+    }
+}.build()
 
 internal fun formatTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
