@@ -113,25 +113,61 @@ pub(crate) fn default_chain() -> Vec<Box<dyn Extractor>> {
 
 /// Runs extractors in order; the first success wins. If all fail, returns the
 /// most specific error (LoginRequired > RateLimited > NotFound > Network > ParseFailed).
+#[cfg(test)]
 pub(crate) async fn run_chain<F: Fetcher>(
     extractors: &[Box<dyn Extractor>],
     fetcher: &F,
     shortcode: &str,
 ) -> Result<ReelInfo, ReelError> {
+    run_chain_traced(extractors, fetcher, shortcode)
+        .await
+        .map_err(|(e, _)| e)
+}
+
+/// Like [`run_chain`], but on failure also returns a one-line summary of what each
+/// extractor saw (HTTP status, redirect target, error), for diagnosing device-specific
+/// failures such as login walls.
+pub(crate) async fn run_chain_traced<F: Fetcher>(
+    extractors: &[Box<dyn Extractor>],
+    fetcher: &F,
+    shortcode: &str,
+) -> Result<ReelInfo, (ReelError, String)> {
     let mut best: Option<ReelError> = None;
+    let mut trace: Vec<String> = Vec::new();
     for ex in extractors {
         tracing::debug!(extractor = ex.name(), "trying extractor");
+        let mut seen = String::new();
         let result = match fetcher.get(&ex.url(shortcode), ex.user_agent()).await {
-            Ok(resp) if resp.final_url.contains("/accounts/login") => Err(ReelError::LoginRequired),
-            Ok(resp) => match status_error(resp.status) {
-                Some(e) => Err(e),
-                None => ex.parse(&resp.body, shortcode),
-            },
+            Ok(resp) if resp.final_url.contains("/accounts/login") => {
+                seen = format!(
+                    "HTTP {} redirected to {}",
+                    resp.status,
+                    strip_query(&resp.final_url)
+                );
+                Err(ReelError::LoginRequired)
+            }
+            Ok(resp) => {
+                seen = format!("HTTP {}", resp.status);
+                match status_error(resp.status) {
+                    Some(e) => Err(e),
+                    None => ex.parse(&resp.body, shortcode),
+                }
+            }
             Err(e) => Err(e),
         };
         match result {
             Ok(info) => return Ok(info),
             Err(e) => {
+                trace.push(format!(
+                    "{}: {}{e}",
+                    ex.name(),
+                    if seen.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{seen}, ")
+                    }
+                ));
+                tracing::warn!(extractor = ex.name(), "{}", trace.last().unwrap());
                 if best
                     .as_ref()
                     .is_none_or(|b| e.specificity() > b.specificity())
@@ -141,7 +177,12 @@ pub(crate) async fn run_chain<F: Fetcher>(
             }
         }
     }
-    Err(best.unwrap_or(ReelError::ParseFailed))
+    Err((best.unwrap_or(ReelError::ParseFailed), trace.join("; ")))
+}
+
+/// Drops the query string and fragment (may carry tokens) from a URL for display.
+fn strip_query(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
 }
 
 pub(crate) struct ReqwestFetcher {
@@ -327,6 +368,24 @@ mod tests {
         assert_eq!(run_chain(&chain(), &f, "C").await.unwrap().video_url, "v-b");
         let f = fake(Ok((429, "")), Ok((200, "good")));
         assert_eq!(run_chain(&chain(), &f, "C").await.unwrap().video_url, "v-b");
+    }
+
+    #[tokio::test]
+    async fn trace_lists_each_extractor() {
+        let f = fake(Ok((403, "")), Ok((200, "junk")));
+        let (err, trace) = run_chain_traced(&chain(), &f, "C").await.unwrap_err();
+        assert_eq!(err, ReelError::LoginRequired);
+        assert!(trace.contains("HTTP 403"), "{trace}");
+        assert!(trace.contains("HTTP 200"), "{trace}");
+        assert_eq!(trace.matches("; ").count(), 1, "{trace}");
+    }
+
+    #[test]
+    fn strip_query_drops_tokens() {
+        assert_eq!(
+            strip_query("https://i.com/accounts/login/?next=%2Freel%2FX#a"),
+            "https://i.com/accounts/login/"
+        );
     }
 
     #[tokio::test]

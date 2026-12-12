@@ -70,7 +70,12 @@ pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
     let shortcode = parse_shortcode(&url)?;
     let fetcher = extract::chain::ReqwestFetcher::new()?;
     let info =
-        extract::chain::run_chain(&extract::chain::default_chain(), &fetcher, &shortcode).await?;
+        extract::chain::run_chain_traced(&extract::chain::default_chain(), &fetcher, &shortcode)
+            .await
+            .map_err(|(e, detail)| ReelError::Diagnosed {
+                reason: e.to_string(),
+                detail,
+            })?;
     if let Some(advertised) = info.duration_ms {
         extract::verify::verify_duration(&fetcher, &info.video_url, advertised).await?;
     }

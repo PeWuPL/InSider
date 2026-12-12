@@ -1,6 +1,7 @@
 package site.penultimate.insider
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -33,6 +34,7 @@ internal fun messageFor(t: Throwable): String = when (t) {
     is ReelException.RateLimited -> "Instagram is rate limiting requests, try again later."
     is ReelException.Network -> "Network error: ${t.detail}"
     is ReelException.ParseFailed -> "Could not extract the video from Instagram's response."
+    is ReelException.Diagnosed -> "Could not load the reel: ${t.reason}.\nDetails: ${t.detail}"
     is ReelException.DurationMismatch ->
         "The video is ${t.actualMs} ms but ${t.advertisedMs} ms was advertised; " +
             "it may be cut short or ask you to log in."
@@ -97,7 +99,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = UiState.Error(messageFor(e))
+                val message = messageFor(e)
+                Log.w("insider", "load failed: $message", e)
+                _state.value = UiState.Error(message)
             }
         }
     }
