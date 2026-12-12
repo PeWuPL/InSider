@@ -55,9 +55,9 @@ pub fn normalize_url(input: String) -> Result<String, ReelError> {
 #[uniffi::export]
 pub fn extract_reel_link(text: String) -> Result<String, ReelError> {
     text.split_whitespace()
-        .map(|t| {
-            t.trim_matches(|c: char| matches!(c, '<' | '>' | '(' | ')' | '"' | '\'' | ',' | '.'))
-        })
+        // A link may be glued to text ("Look:https://...") or wrapped in punctuation.
+        .filter_map(|t| t.find("http").map(|i| &t[i..]))
+        .map(|t| t.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/'))
         .find_map(|t| normalize_url(t.to_string()).ok())
         .ok_or(ReelError::InvalidUrl)
 }
@@ -134,6 +134,8 @@ mod tests {
             "Look at this https://www.instagram.com/reel/ABC123/?igsh=MXx&utm_source=ig_web_button_share_sheet",
             "https://www.instagram.com/reel/ABC123/?igsh=x\nsent from Instagram",
             "see (https://instagram.com/someone/reel/ABC123/), nice",
+            "Look:https://www.instagram.com/reel/ABC123/!",
+            "[https://www.instagram.com/reel/ABC123/?si=1]",
             "no good: https://evil.com/reel/ZZZ/ then https://www.instagram.com/reel/ABC123/",
         ] {
             assert_eq!(extract_reel_link(input.into()).unwrap(), want, "{input}");

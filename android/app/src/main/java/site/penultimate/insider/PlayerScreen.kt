@@ -77,7 +77,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
         else -> HomeScreen(
             link = link,
             onLinkChange = vm::setLink,
-            onPaste = vm::open,
+            onPaste = { vm.setLink(it.trim()) },
             state = s,
             onGo = { vm.open(link) },
         )
