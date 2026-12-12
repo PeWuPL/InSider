@@ -23,9 +23,15 @@ pub(crate) enum OgError {
 /// Value of the first `<meta property=name content=...>` with non-empty content.
 /// Entities in attributes are already decoded by the HTML parser.
 fn meta(doc: &Html, name: &str) -> Option<String> {
-    let sel = Selector::parse("meta[property]").ok()?;
+    let sel = Selector::parse("meta[property], meta[name]").ok()?;
     doc.select(&sel)
-        .filter(|m| m.value().attr("property") == Some(name))
+        .filter(|m| {
+            ["property", "name"].iter().any(|a| {
+                m.value()
+                    .attr(a)
+                    .is_some_and(|v| v.eq_ignore_ascii_case(name))
+            })
+        })
         .filter_map(|m| m.value().attr("content"))
         .map(str::trim)
         .find(|c| !c.is_empty())
@@ -58,7 +64,8 @@ fn unquote(s: &str) -> String {
     let body = s.strip_suffix('.').unwrap_or(s);
     match body.strip_prefix('"').and_then(|b| b.strip_suffix('"')) {
         Some(inner) => inner.trim().to_owned(),
-        None => s.to_owned(),
+        // Truncated or unquoted caption: drop a lone leading quote.
+        None => s.strip_prefix('"').unwrap_or(s).to_owned(),
     }
 }
 
@@ -88,10 +95,12 @@ fn looks_like_login_wall(html: &str, title: Option<&str>) -> bool {
 pub(crate) fn parse_og(html: &str, shortcode: &str) -> Result<ReelInfo, OgError> {
     let doc = Html::parse_document(html);
     let title = meta(&doc, "og:title");
-    let video = meta(&doc, "og:video:secure_url").or_else(|| meta(&doc, "og:video"));
-
-    let video =
-        video.filter(|v| url::Url::parse(v).is_ok_and(|u| matches!(u.scheme(), "http" | "https")));
+    let is_http =
+        |v: &String| url::Url::parse(v).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+    let video = [meta(&doc, "og:video:secure_url"), meta(&doc, "og:video")]
+        .into_iter()
+        .flatten()
+        .find(is_http);
     let Some(video_url) = video else {
         if looks_like_login_wall(html, title.as_deref()) {
             return Err(OgError::LoginRequired);
@@ -172,6 +181,26 @@ mod tests {
         let html = r#"<meta property="og:video" content="/rel.mp4">
             <meta property="og:image" content="https://x.invalid/i.jpg">"#;
         assert_eq!(parse_og(html, "C").unwrap_err(), OgError::NoVideo);
+    }
+
+    #[test]
+    fn invalid_secure_url_falls_back_to_plain() {
+        let html = r#"<meta property="og:video:secure_url" content="//cdn.x/a.mp4">
+            <meta name="OG:Video" content="https://cdn.x/a.mp4">"#;
+        assert_eq!(
+            parse_og(html, "C").unwrap().video_url,
+            "https://cdn.x/a.mp4"
+        );
+    }
+
+    #[test]
+    fn truncated_caption_has_no_stray_quote() {
+        let html = r#"<meta property="og:video" content="https://x.invalid/a.mp4">
+            <meta property="og:description" content="1 likes - user on May 1, 2024: &quot;Long text...">"#;
+        assert_eq!(
+            parse_og(html, "C").unwrap().caption.as_deref(),
+            Some("Long text...")
+        );
     }
 
     #[test]
