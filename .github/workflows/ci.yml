@@ -57,17 +57,35 @@ jobs:
         with:
           targets: aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android
+          # Also save from PR runs so the next push reuses the native build.
+          save-if: true
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-ndk }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
+      - name: Cache Android SDK packages
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+            /usr/local/lib/android/sdk/platforms/android-37.2
+            /usr/local/lib/android/sdk/build-tools/36.0.0
+          key: android-sdk-${{ env.NDK_VERSION }}-${{ env.ANDROID_PLATFORM }}-bt36.0.0
       - name: Android SDK packages
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "ndk;$NDK_VERSION" "$ANDROID_PLATFORM" "build-tools;36.0.0"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Export NDK path
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Let PR runs write the Gradle cache too (default: only the default branch).
+          cache-read-only: false
       - name: Native libs + Kotlin bindings
         run: ./scripts/build-android.sh
       - name: Build debug APK
