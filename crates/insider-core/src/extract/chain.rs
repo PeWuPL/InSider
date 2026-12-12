@@ -1,0 +1,343 @@
+//! Extractor chain: try each strategy in order, fall back on failure.
+
+use crate::{ReelError, ReelInfo};
+use std::time::Duration;
+
+/// One unauthenticated extraction strategy (see docs/EXTRACTION.md).
+pub(crate) trait Extractor: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn url(&self, shortcode: &str) -> String;
+    fn user_agent(&self) -> &'static str;
+    fn parse(&self, body: &str, shortcode: &str) -> Result<ReelInfo, ReelError>;
+}
+
+pub(crate) struct EmbedExtractor;
+pub(crate) struct OgExtractor;
+
+impl Extractor for EmbedExtractor {
+    fn name(&self) -> &'static str {
+        "embed"
+    }
+    fn url(&self, shortcode: &str) -> String {
+        format!("https://www.instagram.com/reel/{shortcode}/embed/captioned/")
+    }
+    fn user_agent(&self) -> &'static str {
+        BROWSER_UA
+    }
+    fn parse(&self, _body: &str, _shortcode: &str) -> Result<ReelInfo, ReelError> {
+        // TODO(M3 integration): call parse_embed
+        Err(ReelError::ParseFailed)
+    }
+}
+
+impl Extractor for OgExtractor {
+    fn name(&self) -> &'static str {
+        "og"
+    }
+    fn url(&self, shortcode: &str) -> String {
+        format!("https://www.instagram.com/reel/{shortcode}/")
+    }
+    fn user_agent(&self) -> &'static str {
+        // Link-preview crawler UA: Instagram serves og:* tags to these.
+        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uagent.php)"
+    }
+    fn parse(&self, _body: &str, _shortcode: &str) -> Result<ReelInfo, ReelError> {
+        // TODO(M3 integration): call parse_og
+        Err(ReelError::ParseFailed)
+    }
+}
+
+const BROWSER_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 \
+(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+
+pub(crate) struct HttpResponse {
+    pub status: u16,
+    /// URL after redirects (login walls redirect to /accounts/login).
+    pub final_url: String,
+    pub body: String,
+}
+
+/// Fetch abstraction so the chain can be tested with fake responses.
+pub(crate) trait Fetcher {
+    async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError>;
+}
+
+/// Maps a non-success HTTP status to an error.
+pub(crate) fn status_error(status: u16) -> Option<ReelError> {
+    match status {
+        200..=299 => None,
+        404 => Some(ReelError::NotFound),
+        401 | 403 => Some(ReelError::LoginRequired),
+        429 => Some(ReelError::RateLimited),
+        other => Some(ReelError::Network {
+            detail: format!("HTTP {other}"),
+        }),
+    }
+}
+
+/// Default chain, in priority order.
+pub(crate) fn default_chain() -> Vec<Box<dyn Extractor>> {
+    vec![Box::new(EmbedExtractor), Box::new(OgExtractor)]
+}
+
+/// Runs extractors in order; the first success wins. If all fail, returns the
+/// most specific error (LoginRequired > RateLimited > NotFound > Network > ParseFailed).
+pub(crate) async fn run_chain<F: Fetcher>(
+    extractors: &[Box<dyn Extractor>],
+    fetcher: &F,
+    shortcode: &str,
+) -> Result<ReelInfo, ReelError> {
+    let mut best: Option<ReelError> = None;
+    for ex in extractors {
+        tracing::debug!(extractor = ex.name(), "trying extractor");
+        let result = match fetcher.get(&ex.url(shortcode), ex.user_agent()).await {
+            Ok(resp) if resp.final_url.contains("/accounts/login") => Err(ReelError::LoginRequired),
+            Ok(resp) => match status_error(resp.status) {
+                Some(e) => Err(e),
+                None => ex.parse(&resp.body, shortcode),
+            },
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(info) => return Ok(info),
+            Err(e) => {
+                if best
+                    .as_ref()
+                    .is_none_or(|b| e.specificity() > b.specificity())
+                {
+                    best = Some(e);
+                }
+            }
+        }
+    }
+    Err(best.unwrap_or(ReelError::ParseFailed))
+}
+
+pub(crate) struct ReqwestFetcher {
+    client: reqwest::Client,
+}
+
+impl ReqwestFetcher {
+    pub(crate) fn new() -> Result<Self, ReelError> {
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let mut tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| ReelError::Network {
+            detail: e.to_string(),
+        })?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .gzip(true)
+            .build()
+            .map_err(|e| ReelError::Network {
+                detail: e.to_string(),
+            })?;
+        Ok(Self { client })
+    }
+}
+
+impl Fetcher for ReqwestFetcher {
+    async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError> {
+        let net = |e: reqwest::Error| ReelError::Network {
+            detail: e.to_string(),
+        };
+        let resp = self
+            .client
+            .get(url)
+            .header(reqwest::header::USER_AGENT, user_agent)
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .send()
+            .await
+            .map_err(net)?;
+        let status = resp.status().as_u16();
+        let final_url = resp.url().to_string();
+        // Skip reading bodies of error responses.
+        let body = if status_error(status).is_some() {
+            String::new()
+        } else {
+            resp.text().await.map_err(net)?
+        };
+        Ok(HttpResponse {
+            status,
+            final_url,
+            body,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// Fake fetcher keyed by user agent (each extractor has its own).
+    struct Fake(HashMap<&'static str, Result<(u16, &'static str), ReelError>>);
+
+    impl Fetcher for Fake {
+        async fn get(&self, _url: &str, ua: &str) -> Result<HttpResponse, ReelError> {
+            match self.0.get(ua).expect("unexpected ua") {
+                Ok((status, body)) => Ok(HttpResponse {
+                    status: *status,
+                    final_url: String::new(),
+                    body: (*body).into(),
+                }),
+                Err(e) => Err(e.clone()),
+            }
+        }
+    }
+
+    struct Stub {
+        ua: &'static str,
+        ok: bool,
+    }
+    impl Extractor for Stub {
+        fn name(&self) -> &'static str {
+            self.ua
+        }
+        fn url(&self, s: &str) -> String {
+            format!("https://x/{s}")
+        }
+        fn user_agent(&self) -> &'static str {
+            self.ua
+        }
+        fn parse(&self, body: &str, shortcode: &str) -> Result<ReelInfo, ReelError> {
+            if self.ok && body == "good" {
+                Ok(ReelInfo {
+                    shortcode: shortcode.into(),
+                    video_url: format!("v-{}", self.ua),
+                    thumbnail_url: None,
+                    caption: None,
+                    author: None,
+                })
+            } else {
+                Err(ReelError::ParseFailed)
+            }
+        }
+    }
+
+    fn chain() -> Vec<Box<dyn Extractor>> {
+        vec![
+            Box::new(Stub { ua: "a", ok: true }),
+            Box::new(Stub { ua: "b", ok: true }),
+        ]
+    }
+
+    fn fake(
+        a: Result<(u16, &'static str), ReelError>,
+        b: Result<(u16, &'static str), ReelError>,
+    ) -> Fake {
+        Fake(HashMap::from([("a", a), ("b", b)]))
+    }
+
+    #[tokio::test]
+    async fn first_success_wins() {
+        let f = fake(Ok((200, "good")), Ok((200, "good")));
+        let r = run_chain(&chain(), &f, "C").await.unwrap();
+        assert_eq!(r.video_url, "v-a");
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_second() {
+        let f = fake(Ok((200, "junk")), Ok((200, "good")));
+        assert_eq!(run_chain(&chain(), &f, "C").await.unwrap().video_url, "v-b");
+        let f = fake(Ok((429, "")), Ok((200, "good")));
+        assert_eq!(run_chain(&chain(), &f, "C").await.unwrap().video_url, "v-b");
+    }
+
+    #[tokio::test]
+    async fn status_mapping() {
+        for (status, want) in [
+            (404, ReelError::NotFound),
+            (401, ReelError::LoginRequired),
+            (403, ReelError::LoginRequired),
+            (429, ReelError::RateLimited),
+        ] {
+            let f = fake(Ok((status, "")), Ok((status, "")));
+            assert_eq!(run_chain(&chain(), &f, "C").await.unwrap_err(), want);
+        }
+        let f = fake(Ok((500, "")), Ok((500, "")));
+        assert!(matches!(
+            run_chain(&chain(), &f, "C").await.unwrap_err(),
+            ReelError::Network { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn most_specific_error_wins() {
+        let net = || ReelError::Network { detail: "x".into() };
+        let cases = [
+            (Ok((200, "junk")), Ok((403, "")), ReelError::LoginRequired),
+            (Ok((403, "")), Ok((429, "")), ReelError::LoginRequired),
+            (Ok((429, "")), Ok((404, "")), ReelError::RateLimited),
+            (Ok((404, "")), Err(net()), ReelError::NotFound),
+            (Err(net()), Ok((200, "junk")), net()),
+            (Ok((200, "junk")), Ok((200, "junk")), ReelError::ParseFailed),
+        ];
+        for (a, b, want) in cases {
+            let f = fake(a, b);
+            assert_eq!(run_chain(&chain(), &f, "C").await.unwrap_err(), want);
+        }
+    }
+
+    #[tokio::test]
+    async fn login_redirect_maps_to_login_required() {
+        struct Redirect;
+        impl Fetcher for Redirect {
+            async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
+                Ok(HttpResponse {
+                    status: 200,
+                    final_url: "https://www.instagram.com/accounts/login/?next=/reel/C/".into(),
+                    body: "good".into(),
+                })
+            }
+        }
+        assert_eq!(
+            run_chain(&chain(), &Redirect, "C").await.unwrap_err(),
+            ReelError::LoginRequired
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_chain_fails() {
+        let f = fake(Ok((200, "")), Ok((200, "")));
+        assert_eq!(
+            run_chain(&[], &f, "C").await.unwrap_err(),
+            ReelError::ParseFailed
+        );
+    }
+
+    #[test]
+    fn extractor_urls() {
+        assert_eq!(
+            EmbedExtractor.url("ABC"),
+            "https://www.instagram.com/reel/ABC/embed/captioned/"
+        );
+        assert_eq!(
+            OgExtractor.url("ABC"),
+            "https://www.instagram.com/reel/ABC/"
+        );
+    }
+
+    /// Live network check; run with `cargo test -- --ignored`. May fail when
+    /// Instagram blocks or changes its markup (and the parsers are placeholders
+    /// until M3 integration), so only the error mapping is asserted.
+    #[tokio::test]
+    #[ignore]
+    async fn live_fetch_smoke() {
+        let f = ReqwestFetcher::new().unwrap();
+        let r = f
+            .get(&OgExtractor.url("C0000000000"), OgExtractor.user_agent())
+            .await;
+        println!("live result: {:?}", r.map(|r| (r.status, r.body.len())));
+    }
+}
