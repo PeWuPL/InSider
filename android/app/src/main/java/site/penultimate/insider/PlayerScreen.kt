@@ -353,7 +353,7 @@ private fun ReelScreen(
                     tint = if (liked) Color(0xFFFF3B5C) else Color.White,
                 )
             }
-            if (reel.comments.isNotEmpty()) {
+            if (reel.comments.isNotEmpty() || (reel.commentsCursor != null && reel.mediaId != null)) {
                 ActionButton(onClick = { showComments = true }, label = "Comments") {
                     Icon(CommentIcon, null, tint = Color.White)
                 }

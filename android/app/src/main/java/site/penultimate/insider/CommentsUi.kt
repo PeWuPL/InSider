@@ -38,12 +38,19 @@ internal fun formatAge(createdAtSec: Long, nowSec: Long): String {
 
 /** Header line: the total when the page reported one, and how many are shown. */
 internal fun commentsSummary(shown: Int, total: Long?): String = when {
-    total == null || total <= shown -> "$shown comments".replace("1 comments", "1 comment")
+    total == null || total <= shown -> if (shown == 1) "1 comment" else "$shown comments"
     else -> "Showing $shown of $total comments"
 }
 
-/** Appends a page to the list, dropping comments already shown (new ones can shift the pages). */
-internal fun mergeComments(shown: List<Comment>, page: List<Comment>): List<Comment> = (shown + page).distinct()
+/**
+ * Appends a page to the list, dropping comments already shown (new ones can shift the
+ * pages). Matches by comment id; entries without one are always kept, so identical
+ * texts from different people are never merged.
+ */
+internal fun mergeComments(shown: List<Comment>, page: List<Comment>): List<Comment> {
+    val seen = shown.mapNotNull { it.id }.toHashSet()
+    return shown + page.filter { it.id == null || seen.add(it.id!!) }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

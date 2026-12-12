@@ -89,18 +89,14 @@ pub(crate) struct HttpResponse {
 pub(crate) trait Fetcher {
     async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError>;
 
-    /// POST of a urlencoded form with extra headers (comment pagination only).
+    /// POST of a urlencoded form with extra headers (comment pagination).
     async fn post_form(
         &self,
-        _url: &str,
-        _user_agent: &str,
-        _headers: &[(&str, &str)],
-        _body: String,
-    ) -> Result<HttpResponse, ReelError> {
-        Err(ReelError::Network {
-            detail: "POST is not supported by this fetcher".into(),
-        })
-    }
+        url: &str,
+        user_agent: &str,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> Result<HttpResponse, ReelError>;
 }
 
 /// Maps a non-success HTTP status to an error.
@@ -314,6 +310,12 @@ impl Fetcher for ReqwestFetcher {
         } else {
             resp.text().await.map_err(net)?
         };
+        tracing::debug!(
+            status,
+            %final_url,
+            body_prefix = %body.chars().take(120).collect::<String>(),
+            "POST finished"
+        );
         Ok(HttpResponse {
             status,
             final_url,
@@ -369,6 +371,15 @@ mod tests {
     struct Fake(HashMap<&'static str, Result<(u16, &'static str), ReelError>>);
 
     impl Fetcher for Fake {
+        async fn post_form(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[(&str, &str)],
+            _: String,
+        ) -> Result<HttpResponse, ReelError> {
+            unreachable!("not used in these tests")
+        }
         async fn get(&self, _url: &str, ua: &str) -> Result<HttpResponse, ReelError> {
             match self.0.get(ua).expect("unexpected ua") {
                 Ok((status, body)) => Ok(HttpResponse {
@@ -459,6 +470,15 @@ mod tests {
     async fn rate_limit_with_login_redirect_is_rate_limited() {
         struct R;
         impl Fetcher for R {
+            async fn post_form(
+                &self,
+                _: &str,
+                _: &str,
+                _: &[(&str, &str)],
+                _: String,
+            ) -> Result<HttpResponse, ReelError> {
+                unreachable!("not used in these tests")
+            }
             async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
                 Ok(HttpResponse {
                     status: 429,
@@ -520,6 +540,15 @@ mod tests {
     async fn login_redirect_maps_to_login_required() {
         struct Redirect;
         impl Fetcher for Redirect {
+            async fn post_form(
+                &self,
+                _: &str,
+                _: &str,
+                _: &[(&str, &str)],
+                _: String,
+            ) -> Result<HttpResponse, ReelError> {
+                unreachable!("not used in these tests")
+            }
             async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
                 Ok(HttpResponse {
                     status: 200,

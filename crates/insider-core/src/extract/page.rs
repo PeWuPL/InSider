@@ -128,30 +128,51 @@ fn parse_music(clips: Option<&Value>) -> Option<Music> {
     })
 }
 
-/// Comments and the next cursor of the first `comments_connection` that belongs to
-/// `shortcode` (or carries no `code`). Entries without text are skipped.
+/// Comments and the next cursor of the `comments_connection` that belongs to
+/// `shortcode`. A connection next to an object with that `code` wins. Connections
+/// whose parent has no `code` are used only when the block holds exactly one
+/// connection, so another post's comments are never attached to this reel.
+/// Entries without text are skipped.
 fn find_comments(v: &Value, shortcode: &str) -> CommentPage {
+    let mut own = None;
+    let mut anonymous = Vec::new();
+    collect_connections(v, shortcode, &mut own, &mut anonymous);
+    match (own, anonymous.as_slice()) {
+        (Some(conn), _) => parse_connection(conn),
+        (None, [conn]) => parse_connection(conn),
+        _ => CommentPage::default(),
+    }
+}
+
+fn collect_connections<'a>(
+    v: &'a Value,
+    shortcode: &str,
+    own: &mut Option<&'a Value>,
+    anonymous: &mut Vec<&'a Value>,
+) {
     match v {
         Value::Object(o) => {
             if let Some(conn) = o.get("comments_connection")
                 && conn.get("edges").is_some_and(Value::is_array)
-                && o.get("code")
-                    .and_then(Value::as_str)
-                    .is_none_or(|c| c == shortcode)
             {
-                return parse_connection(conn);
+                match o.get("code").and_then(Value::as_str) {
+                    Some(c) if c == shortcode => {
+                        own.get_or_insert(conn);
+                    }
+                    Some(_) => {}
+                    None => anonymous.push(conn),
+                }
             }
-            o.values()
-                .map(|c| find_comments(c, shortcode))
-                .find(|p| !p.comments.is_empty() || p.next_cursor.is_some())
-                .unwrap_or_default()
+            for c in o.values() {
+                collect_connections(c, shortcode, own, anonymous);
+            }
         }
-        Value::Array(a) => a
-            .iter()
-            .map(|c| find_comments(c, shortcode))
-            .find(|p| !p.comments.is_empty() || p.next_cursor.is_some())
-            .unwrap_or_default(),
-        _ => CommentPage::default(),
+        Value::Array(a) => {
+            for c in a {
+                collect_connections(c, shortcode, own, anonymous);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -188,6 +209,11 @@ fn parse_comment(n: &Value) -> Option<Comment> {
         return None;
     }
     Some(Comment {
+        id: n.get("pk").or_else(|| n.get("id")).and_then(|i| {
+            i.as_str()
+                .map(String::from)
+                .or_else(|| i.as_u64().map(|u| u.to_string()))
+        }),
         author: n
             .pointer("/user/username")
             .and_then(Value::as_str)
@@ -233,12 +259,14 @@ mod tests {
             r.comments,
             vec![
                 Comment {
+                    id: Some("1".into()),
                     author: Some("fan_one".into()),
                     text: "so good \u{1F602}".into(),
                     like_count: 9,
                     created_at: Some(1_797_009_942),
                 },
                 Comment {
+                    id: Some("3".into()),
                     author: None,
                     text: "@some_user".into(),
                     like_count: 0,
@@ -246,6 +274,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn comments_of_another_post_are_not_attached() {
+        let doc = r#"{"a":{"code":"OTHER","comments_connection":{"edges":[{"node":{"pk":"9","text":"x"}}]}},
+            "b":{"comments_connection":{"edges":[{"node":{"pk":"8","text":"y"}}]}}}"#;
+        let doc: Value = serde_json::from_str(doc).unwrap();
+        // One code-less connection is the only candidate besides another post's.
+        assert_eq!(find_comments(&doc, "MINE").comments.len(), 1);
+        let two = r#"{"a":{"comments_connection":{"edges":[]}},"b":{"comments_connection":{"edges":[]}}}"#;
+        let two: Value = serde_json::from_str(two).unwrap();
+        assert_eq!(find_comments(&two, "MINE"), CommentPage::default());
     }
 
     #[test]

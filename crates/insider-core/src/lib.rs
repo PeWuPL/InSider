@@ -50,6 +50,8 @@ pub struct Music {
 /// A top-level comment on a reel. Never stored or exported (see docs/FEATURES.md).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Comment {
+    /// Instagram's comment id, used to drop duplicates when pages overlap.
+    pub id: Option<String>,
     pub author: Option<String>,
     pub text: String,
     pub like_count: u64,

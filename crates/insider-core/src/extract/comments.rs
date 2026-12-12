@@ -61,15 +61,16 @@ pub(crate) fn parse_response(body: &str) -> Result<CommentPage, ReelError> {
     // Instagram sometimes prefixes JSON with `for (;;);`.
     let body = body.trim_start().trim_start_matches("for (;;);");
     let doc: Value = serde_json::from_str(body).map_err(|_| ReelError::ParseFailed)?;
-    let conn = doc
-        .pointer("/data/xig_polaris_media/comments_connection")
-        .ok_or(ReelError::ParseFailed)?;
+    let Some(conn) = doc.pointer("/data/xig_polaris_media/comments_connection") else {
+        return Err(error_body(&doc).unwrap_or(ReelError::ParseFailed));
+    };
     Ok(super::page::parse_connection(conn))
 }
 
 /// Loads the comment page that starts at `after`. Like instaloader's web-api GraphQL
-/// call, it first loads the start page in the same session, so the `lsd` and CSRF
-/// tokens belong to the cookies used for the POST.
+/// call, it first loads the Instagram start page in the same session (the same
+/// client keeps the cookies), so the `lsd` and CSRF tokens belong to the cookies used
+/// for the POST. The post URL is only the Referer.
 pub(crate) async fn fetch_page<F: Fetcher>(
     f: &F,
     shortcode: &str,
@@ -87,7 +88,10 @@ pub(crate) async fn fetch_page<F: Fetcher>(
         return Err(ReelError::LoginRequired);
     }
     let lsd = lsd_token(&page.body).ok_or(ReelError::ParseFailed)?;
-    let csrf = csrf_token(&page.body).unwrap_or_default();
+    let csrf = csrf_token(&page.body).unwrap_or_else(|| {
+        tracing::warn!("no csrf_token in the start page; sending an empty X-CSRFToken");
+        String::new()
+    });
     let headers = [
         ("X-IG-App-ID", WEB_APP_ID),
         ("X-FB-LSD", lsd.as_str()),
@@ -106,7 +110,34 @@ pub(crate) async fn fetch_page<F: Fetcher>(
     if let Some(e) = status_error(resp.status) {
         return Err(e);
     }
+    if resp.final_url.contains("/accounts/login") {
+        return Err(ReelError::LoginRequired);
+    }
     parse_response(&resp.body)
+}
+
+/// A 200 answer that carries an error instead of data: login walls and throttling.
+fn error_body(doc: &Value) -> Option<ReelError> {
+    let text = [
+        doc.get("error"),
+        doc.get("errorSummary"),
+        doc.get("message"),
+        doc.pointer("/errors/0/message"),
+        doc.pointer("/errors/0/summary"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .collect::<Vec<_>>()
+    .join(" ")
+    .to_lowercase();
+    if doc.get("require_login").and_then(Value::as_bool) == Some(true) || text.contains("login") {
+        Some(ReelError::LoginRequired)
+    } else if text.contains("rate") || text.contains("wait") || text.contains("too many") {
+        Some(ReelError::RateLimited)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -157,6 +188,19 @@ mod tests {
         ] {
             assert_eq!(parse_response(body).unwrap_err(), ReelError::ParseFailed);
         }
+    }
+
+    #[test]
+    fn error_bodies_map_to_specific_errors() {
+        assert_eq!(
+            parse_response("{\"message\":\"Please wait a few minutes before you try again.\",\"status\":\"fail\"}")
+                .unwrap_err(),
+            ReelError::RateLimited
+        );
+        assert_eq!(
+            parse_response("{\"message\":\"login_required\",\"require_login\":true}").unwrap_err(),
+            ReelError::LoginRequired
+        );
     }
 
     #[test]

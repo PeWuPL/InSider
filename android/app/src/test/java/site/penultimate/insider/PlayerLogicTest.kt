@@ -74,6 +74,8 @@ class PlayerLogicTest {
     @Test fun commentsSummaryShowsPartialLists() {
         assertEquals("1 comment", commentsSummary(1, 1))
         assertEquals("8 comments", commentsSummary(8, null))
+        assertEquals("11 comments", commentsSummary(11, null))
+        assertEquals("101 comments", commentsSummary(101, 101))
         assertEquals("Showing 8 of 120 comments", commentsSummary(8, 120))
     }
 
@@ -91,8 +93,11 @@ class PlayerLogicTest {
     }
 
     @Test fun loadedCommentPagesAreMergedWithoutDuplicates() {
-        val a = uniffi.insider_core.Comment("a", "one", 0UL, 1UL)
-        val b = uniffi.insider_core.Comment("b", "two", 1UL, 2UL)
+        val a = uniffi.insider_core.Comment("1", "a", "one", 0UL, 1UL)
+        val b = uniffi.insider_core.Comment("2", "b", "two", 1UL, 2UL)
         assertEquals(listOf(a, b), mergeComments(listOf(a), listOf(a, b)))
+        // Identical text without ids is never merged away.
+        val x = uniffi.insider_core.Comment(null, "c", "same", 0UL, 3UL)
+        assertEquals(listOf(x, x), mergeComments(listOf(x), listOf(x)))
     }
 }
