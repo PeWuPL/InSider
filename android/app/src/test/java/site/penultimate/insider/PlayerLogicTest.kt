@@ -27,6 +27,7 @@ class PlayerLogicTest {
             ReelException.InvalidUrl(), ReelException.NotFound(), ReelException.LoginRequired(),
             ReelException.RateLimited(), ReelException.Network("timeout"), ReelException.ParseFailed(),
             ReelException.DurationMismatch(10_000UL, 3_000UL),
+            ReelException.Diagnosed("reel is private or requires login", "page: HTTP 403"),
         )
         val messages = errors.map { messageFor(it) }
         assertEquals(errors.size, messages.toSet().size)
