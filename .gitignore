@@ -1,0 +1,10 @@
+/target
+*.so
+local.properties
+*.jks
+*.keystore
+.env
+.gradle/
+build/
+.idea/
+android/app/src/main/java/generated/

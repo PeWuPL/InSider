@@ -1,0 +1,20 @@
+name: promote-guard
+on:
+  pull_request:
+    branches: [production, development]
+jobs:
+  guard:
+    name: promote-guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce branch flow
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ "$BASE" = "production" ] && [ "$HEAD" != "development" ]; then
+            echo "production accepts PRs only from development"; exit 1
+          fi
+          if [ "$BASE" = "development" ] && ! echo "$HEAD" | grep -Eq '^PW_[A-Z]+/.+'; then
+            echo "development accepts PRs only from PW_<TYPE>/<name> branches"; exit 1
+          fi

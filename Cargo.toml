@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/insider-core", "crates/uniffi-bindgen"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+[workspace.dependencies]
+uniffi = "0.33"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip"] }
+scraper = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+url = "2"
+thiserror = "2"
+tracing = "0.1"
+
+[profile.release]
+lto = true
+opt-level = "z"
+strip = true
+codegen-units = 1
+panic = "abort"

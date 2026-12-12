@@ -1,0 +1,15 @@
+# Architecture
+
+Rust does networking and parsing; Kotlin does UI and playback (Media3 ExoPlayer gives hardware decoding, caching, Compose UI).
+
+```
+Compose UI ─▶ Kotlin (UniFFI bindings, JNA) ─▶ libinsider_core.so (Rust)
+     │                                              └─ Extractor chain ─▶ instagram.com
+     └─▶ Media3 ExoPlayer ◀── direct video URL
+```
+
+- `crates/insider-core`: `fetch_reel(url) -> ReelInfo`, typed `ReelError`, extractors behind a trait with a fallback chain.
+- `crates/uniffi-bindgen`: generates Kotlin bindings from the built library.
+- `android/`: Gradle project (:app) — see ROADMAP.
+- ABIs: arm64-v8a, x86_64, armeabi-v7a via cargo-ndk.
+- UniFFI loads the library via JNA, which does not call `JNI_OnLoad`: avoid crates needing `ndk-context`.
