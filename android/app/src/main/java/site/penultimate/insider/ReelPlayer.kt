@@ -1,6 +1,7 @@
 package site.penultimate.insider
 
 import android.content.Context
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -23,13 +24,25 @@ internal fun durationWarning(actualMs: Long, advertisedMs: Long): String? =
  * ready its length is checked against the page's (Rust checks the file header too).
  */
 class ReelPlayer(context: Context, private val onWarning: (String) -> Unit) {
-    val player: ExoPlayer = ExoPlayer.Builder(context).build()
+    val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            /* handleAudioFocus = */ true,
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .build()
     private var advertisedMs: Long? = null
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             val advertised = advertisedMs ?: return
-            if (state != Player.STATE_READY) return
+            if (state != Player.STATE_READY || player.duration == C.TIME_UNSET) return
+            // Check once per loaded media: later READY events (seek, rebuffer) must not
+            // pause the video again after the user chose to keep watching.
+            advertisedMs = null
             durationWarning(player.duration, advertised)?.let {
                 player.pause()
                 onWarning(it)
@@ -39,11 +52,12 @@ class ReelPlayer(context: Context, private val onWarning: (String) -> Unit) {
 
     init { player.addListener(listener) }
 
-    fun play(videoUrl: String, advertisedDurationMs: Long?) {
+    /** Loads the video; starts playing only if [autoplay] (the app is on screen). */
+    fun play(videoUrl: String, advertisedDurationMs: Long?, autoplay: Boolean) {
         advertisedMs = advertisedDurationMs
         player.setMediaItem(MediaItem.fromUri(videoUrl))
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = autoplay
     }
 
     fun pause() { player.pause() }

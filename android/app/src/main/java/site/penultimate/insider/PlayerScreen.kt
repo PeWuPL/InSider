@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.Player
@@ -20,6 +22,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import uniffi.insider_core.ReelInfo
 
 @Composable
@@ -30,7 +33,8 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
 
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.reelPlayer.pause() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.setForeground(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.setForeground(false) }
 
     Column(
         Modifier.fillMaxSize().systemBarsPadding().padding(16.dp).verticalScroll(rememberScrollState()),
@@ -84,11 +88,15 @@ private fun ReelView(reel: ReelInfo, player: Player) {
         player.addListener(l)
         onDispose { player.removeListener(l) }
     }
-    LaunchedEffect(player) {
-        while (true) {
-            if (!dragging) positionMs = player.currentPosition
-            durationMs = player.duration.takeIf { it > 0 } ?: reel.durationMs?.toLong() ?: 0L
-            delay(250)
+    // Poll only while the screen is started; keep polling only while playing.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(player, playing) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            do {
+                if (!dragging) positionMs = player.currentPosition
+                durationMs = player.duration.takeIf { it > 0 } ?: reel.durationMs?.toLong() ?: 0L
+                if (playing) delay(250)
+            } while (playing)
         }
     }
 
@@ -116,5 +124,5 @@ private fun ReelView(reel: ReelInfo, player: Player) {
 
 internal fun formatTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
-    return "%d:%02d".format(s / 60, s % 60)
+    return String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60)
 }

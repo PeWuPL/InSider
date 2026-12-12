@@ -12,7 +12,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.insider_core.ReelInfo
 import uniffi.insider_core.fetchReel
-import uniffi.insider_core.normalizeUrl
 
 sealed interface UiState {
     data object Idle : UiState
@@ -35,7 +34,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     val reelPlayer = ReelPlayer(app) { _warning.value = it }
     private var job: Job? = null
 
-    /** Cleans the link (drops tracking params), resolves it in Rust and starts playback. */
+    /** Whether the screen is started; a load that finishes while stopped must not autoplay. */
+    @Volatile private var foreground = true
+
+    fun setForeground(value: Boolean) {
+        foreground = value
+        if (!value) reelPlayer.pause()
+    }
+
+    /** Resolves the link in Rust (which strips tracking params first) and starts playback. */
     fun load(link: String) {
         job?.cancel()
         reelPlayer.pause()
@@ -43,8 +50,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = UiState.Loading
         job = viewModelScope.launch {
             try {
-                val reel = withContext(Dispatchers.IO) { fetchReel(normalizeUrl(link)) }
-                reelPlayer.play(reel.videoUrl, reel.durationMs?.toLong())
+                val reel = withContext(Dispatchers.IO) { fetchReel(link) }
+                reelPlayer.play(reel.videoUrl, reel.durationMs?.toLong(), autoplay = foreground)
                 _state.value = UiState.Ready(reel)
             } catch (e: CancellationException) {
                 throw e
