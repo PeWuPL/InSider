@@ -2,6 +2,9 @@ package site.penultimate.insider
 
 import android.util.Log
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.dnsoverhttps.DnsOverHttps
+import java.net.InetAddress
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -28,6 +31,7 @@ internal object ReelProbe {
         val cookies: Boolean = false,
         val ip: Int? = null, // 4 or 6 to restrict the address family
         val http1: Boolean = false,
+        val doh: String? = null, // "cloudflare" | "google" | "quad9": resolve like Firefox with DoH
     )
 
     private val variants = listOf(
@@ -40,7 +44,25 @@ internal object ReelProbe {
         Variant("no nav headers", navHeaders = false),
         Variant("HTTP/1.1 only", http1 = true),
         Variant("with cookies", cookies = true),
+        Variant("DoH cloudflare", doh = "cloudflare"),
+        Variant("DoH google", doh = "google"),
+        Variant("DoH quad9", doh = "quad9"),
+        Variant("DoH cloudflare + android-firefox-UA", ua = ANDROID_FF, doh = "cloudflare"),
     )
+
+    private fun dohResolver(name: String): Dns {
+        val (url, hosts) = when (name) {
+            "cloudflare" -> "https://cloudflare-dns.com/dns-query" to listOf("1.1.1.1", "1.0.0.1")
+            "google" -> "https://dns.google/dns-query" to listOf("8.8.8.8", "8.8.4.4")
+            else -> "https://dns.quad9.net/dns-query" to listOf("9.9.9.9", "149.112.112.112")
+        }
+        return DnsOverHttps.Builder()
+            .client(OkHttpClient())
+            .url(url.toHttpUrl())
+            .bootstrapDnsHosts(hosts.map { InetAddress.getByName(it) })
+            .includeIPv6(false)
+            .build()
+    }
 
     /** Blocking; run off the main thread. */
     fun run(url: String) {
@@ -52,6 +74,7 @@ internal object ReelProbe {
                     .followRedirects(false) // report the first answer, not where it ends up
                 if (v.cookies) builder.cookieJar(MemoryCookieJar())
                 if (v.http1) builder.protocols(listOf(Protocol.HTTP_1_1))
+                v.doh?.let { builder.dns(dohResolver(it)) }
                 v.ip?.let { family ->
                     builder.dns(Dns { host ->
                         Dns.SYSTEM.lookup(host).filter { if (family == 4) it is Inet4Address else it is Inet6Address }
@@ -72,10 +95,14 @@ internal object ReelProbe {
                 }.build()
                 if (v.cookies) client.newCall(Request.Builder().url("https://www.instagram.com/")
                     .header("User-Agent", v.ua).build()).execute().close()
+                val resolved = runCatching {
+                    (v.doh?.let { dohResolver(it) } ?: Dns.SYSTEM).lookup("www.instagram.com")
+                        .joinToString { it.hostAddress ?: "?" }
+                }.getOrElse { "lookup failed: ${it.message}" }
                 client.newCall(req).execute().use { r ->
                     val body = r.body.string()
                     val hasMedia = body.contains("video_versions")
-                    "HTTP ${r.code} ${r.protocol} location=${r.header("location")?.substringBefore('?')} " +
+                    "ips=[$resolved] HTTP ${r.code} ${r.protocol} location=${r.header("location")?.substringBefore('?')} " +
                         "retry-after=${r.header("retry-after")} media=$hasMedia size=${body.length}"
                 }
             } catch (e: Exception) {
