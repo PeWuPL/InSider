@@ -49,7 +49,7 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 ## Image slideshows with music (planned, M12)
 A slideshow is a photo carousel post (`/p/<code>/`, `media_type` 8, `carousel_media[]`) with a song attached. `parse_shortcode` already accepts `/p/` links, but the extractor only looks for `video_versions`, so these links fail today.
 
-**Spike first (blocks everything else; needs a public sample link):**
+**Spike first (blocks everything else). Status: item 1 and the URL part of 3 verified on a mixed carousel (see EXTRACTION.md); item 2 (the song) still needs a public slideshow that has one.**
 1. Does the logged-out `/p/<code>/` page embed `carousel_media` with `image_versions2.candidates[].url` for every slide?
 2. Where is the song: `clips_metadata.music_info` or a post-level music field? Is there a playable URL (`music_asset_info.progressive_download_url`), or title/artist only?
 3. Are image and audio URLs plain and cookie-free like the reel `.mp4`, and how fast do they expire?
@@ -62,7 +62,7 @@ If there is no audio URL, play the slides silently with the song info and search
 - Audio plays in the existing ExoPlayer (one media item = the song, looped), so pause, volume, focus and the lifecycle rules are reused.
 - Auto-advance: slide duration = clamp(song length / slides, 2 s, 5 s); the pager pauses with the audio; the user can swipe at any time and auto-advance resumes from there. After the last slide: replay from the first (same as finished video).
 - The seek bar maps to total time and moves the pager; tap pauses and resumes.
-- Mixed carousels (videos among the images): out of scope at first; show video slides as their cover image.
+- Mixed carousels (the sample has 3 images and 5 videos): out of scope at first; show video slides as their cover image. Their `video_versions` are plain mp4s, so playing them in the pager is a possible follow-up.
 
 **Later milestones:** downloads (M7) save images and audio; export is unchanged.
 
