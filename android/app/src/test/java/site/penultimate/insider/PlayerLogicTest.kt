@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import uniffi.insider_core.ReelException
 
 class PlayerLogicTest {
     @Test fun durationWithinToleranceHasNoWarning() {
@@ -18,7 +19,19 @@ class PlayerLogicTest {
 
     @Test fun errorMessageFallsBack() {
         assertEquals("boom", messageFor(RuntimeException("boom")))
-        assertEquals("Something went wrong, try again.", messageFor(RuntimeException()))
+        assertEquals("Something went wrong (RuntimeException), try again.", messageFor(RuntimeException()))
+    }
+
+    @Test fun reelErrorsHaveOwnMessages() {
+        val errors = listOf(
+            ReelException.InvalidUrl(), ReelException.NotFound(), ReelException.LoginRequired(),
+            ReelException.RateLimited(), ReelException.Network("timeout"), ReelException.ParseFailed(),
+            ReelException.DurationMismatch(10_000UL, 3_000UL),
+        )
+        val messages = errors.map { messageFor(it) }
+        assertEquals(errors.size, messages.toSet().size)
+        messages.forEach { assert(!it.startsWith("Something went wrong")) }
+        assertEquals("Network error: timeout", messageFor(ReelException.Network("timeout")))
     }
 
     @Test fun formatsTime() {
