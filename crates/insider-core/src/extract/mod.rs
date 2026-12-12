@@ -1,3 +1,4 @@
 pub(crate) mod chain;
 pub(crate) mod embed;
 pub(crate) mod og;
+pub(crate) mod page;
