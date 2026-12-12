@@ -32,9 +32,19 @@ pub fn parse_shortcode(input: &str) -> Result<String, ReelError> {
     }
 }
 
+/// Canonical form of a reel link: `https://www.instagram.com/reel/<code>/`.
+/// Drops the query string and fragment (`si`, `igsh`, `utm_*`, ...), so tracking
+/// parameters never reach the extractor, the database or an export.
+#[uniffi::export]
+pub fn normalize_url(input: String) -> Result<String, ReelError> {
+    let code = parse_shortcode(input.trim())?;
+    Ok(format!("https://www.instagram.com/reel/{code}/"))
+}
+
 /// Stub: real extraction is added in a later milestone (see docs/EXTRACTION.md).
 #[uniffi::export]
 pub fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
+    let url = normalize_url(url)?;
     let shortcode = parse_shortcode(&url)?;
     Ok(ReelInfo {
         shortcode,
@@ -56,6 +66,28 @@ mod tests {
             parse_shortcode("https://www.instagram.com/reel/ABC123/?igsh=x").unwrap(),
             "ABC123"
         );
+    }
+
+    #[test]
+    fn strips_tracking_params() {
+        let want = "https://www.instagram.com/reel/ABC123/";
+        for input in [
+            "https://www.instagram.com/reel/ABC123/?si=abc",
+            "https://instagram.com/reel/ABC123?igsh=x&utm_source=y",
+            "https://www.instagram.com/reel/ABC123/#frag",
+            "https://www.instagram.com/reels/ABC123/?si=1",
+            "https://www.instagram.com/p/ABC123/extra/?si=1",
+            "  https://www.instagram.com/reel/ABC123/?si=1  ",
+        ] {
+            assert_eq!(normalize_url(input.into()).unwrap(), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn normalize_rejects_bad_links() {
+        assert!(normalize_url("https://evil.com/reel/ABC123/?si=1".into()).is_err());
+        assert!(normalize_url("https://www.instagram.com/reel/?si=1".into()).is_err());
+        assert!(normalize_url("not a url".into()).is_err());
     }
 
     #[test]
