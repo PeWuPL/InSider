@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import android.content.Intent
 import uniffi.insider_core.ReelException
+import uniffi.insider_core.StoreException
 
 class PlayerLogicTest {
     @Test fun durationWithinToleranceHasNoWarning() {
@@ -34,6 +35,17 @@ class PlayerLogicTest {
         assertEquals(errors.size, messages.toSet().size)
         messages.forEach { assert(!it.startsWith("Something went wrong")) }
         assertEquals("Network error: timeout", messageFor(ReelException.Network("timeout")))
+    }
+
+    @Test fun storeErrorsHaveOwnMessages() {
+        val errors = listOf(
+            StoreException.EmptyName(), StoreException.DuplicateName(),
+            StoreException.NotFound(), StoreException.Db("disk full"),
+        )
+        val messages = errors.map { storeMessageFor(it) }
+        assertEquals(errors.size, messages.toSet().size)
+        messages.forEach { assert(!it.startsWith("Something went wrong")) }
+        assertEquals("Database error: disk full", storeMessageFor(StoreException.Db("disk full")))
     }
 
     @Test fun formatsTime() {

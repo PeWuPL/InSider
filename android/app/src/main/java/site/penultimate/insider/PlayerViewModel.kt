@@ -13,12 +13,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.insider_core.ReelException
 import uniffi.insider_core.ReelInfo
+import uniffi.insider_core.StoreException
 import uniffi.insider_core.extractReelLink
 import uniffi.insider_core.fetchReel
 
 sealed interface UiState {
     data object Idle : UiState
     data object Loading : UiState
+    /** A link from another app (VIEW / share sheet) is being resolved: black screen with a throbber. */
+    data object Opening : UiState
     data class Ready(val reel: ReelInfo) : UiState
     data class Error(val message: String) : UiState
 }
@@ -40,6 +43,15 @@ internal fun messageFor(t: Throwable): String = when (t) {
             "it may be cut short or ask you to log in."
     else -> t.message?.takeIf { it.isNotBlank() }
         ?: "Something went wrong (${t::class.simpleName}), try again."
+}
+
+/** Same as [messageFor] for database errors (generated messages are empty for field-less variants). */
+internal fun storeMessageFor(t: Throwable): String = when (t) {
+    is StoreException.EmptyName -> "Enter a name."
+    is StoreException.DuplicateName -> "A collection with that name already exists."
+    is StoreException.NotFound -> "That reel or collection no longer exists."
+    is StoreException.Db -> "Database error: ${t.detail}"
+    else -> messageFor(t)
 }
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -70,7 +82,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
      * Single entry point for every link source (typed, pasted, VIEW intent, share sheet).
      * [raw] may be a bare link or free text containing one; Rust finds and cleans it.
      */
-    fun open(raw: String) {
+    fun open(raw: String, external: Boolean = false) {
         val cleaned = try {
             extractReelLink(raw)
         } catch (e: ReelException) {
@@ -82,15 +94,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _link.value = cleaned
-        load(cleaned)
+        load(cleaned, external)
     }
 
+    /** Link from another app: show the black [UiState.Opening] screen, not the home screen. */
+    fun openExternal(raw: String) = open(raw, external = true)
+
     /** Resolves the link in Rust (which strips tracking params first) and starts playback. */
-    fun load(link: String) {
+    fun load(link: String, external: Boolean = false) {
         job?.cancel()
         reelPlayer.pause()
         _warning.value = null
-        _state.value = UiState.Loading
+        _state.value = if (external) UiState.Opening else UiState.Loading
         job = viewModelScope.launch {
             try {
                 val reel = withContext(Dispatchers.IO) { fetchReel(link) }
