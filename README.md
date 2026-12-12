@@ -3,7 +3,24 @@
 Personal Android app that plays **public** Instagram reels without a login, pop-ups or the Instagram app.
 Rust core (fetch + parse) → UniFFI → Kotlin/Compose UI → Media3 ExoPlayer.
 
-- [Architecture](docs/ARCHITECTURE.md) · [Environment](docs/ENVIRONMENT.md) · [Libraries](docs/LIBRARIES.md)
-- [Extraction](docs/EXTRACTION.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](docs/CONTRIBUTING.md)
+## Status
+- Working: paste a reel link, InSider strips tracking params (`?si=`, `igsh`, `utm_*`), resolves the video through the Rust extractor chain, and plays it with seek bar, author and caption. Played length is checked against the advertised one to catch cut-short or login-gated streams.
+- Planned: opening reel links from other apps, saved reels and collections, downloads, encrypted export/import. See the [Roadmap](docs/ROADMAP.md) and [planned features](docs/FEATURES.md).
+- Only public reels work. Extraction relies on Instagram's page markup and may break when it changes.
 
-> Status: skeleton. `fetch_reel` is a stub that returns a sample video.
+## Build
+Needs Rust, JDK 21, the Android SDK/NDK and cargo-ndk (details in [Environment](docs/ENVIRONMENT.md)).
+
+```bash
+source scripts/env.sh
+./scripts/build-android.sh          # native libs per ABI + Kotlin bindings
+cargo test --all                    # Rust tests
+cd android && ./gradlew assembleDebug
+```
+
+CI builds a debug APK on every push and PR; pushes to `production` publish a signed release ([Releasing](docs/RELEASING.md)).
+
+## Docs
+- [Architecture](docs/ARCHITECTURE.md) · [Environment](docs/ENVIRONMENT.md) · [Libraries](docs/LIBRARIES.md)
+- [Extraction](docs/EXTRACTION.md) · [Roadmap](docs/ROADMAP.md) · [Features](docs/FEATURES.md)
+- [Releasing](docs/RELEASING.md) · [Contributing](docs/CONTRIBUTING.md)
