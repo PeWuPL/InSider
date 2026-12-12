@@ -4,7 +4,6 @@ use super::embed::{EmbedError, parse_embed};
 use super::og::{OgError, parse_og};
 use super::page::parse_page;
 use crate::{ReelError, ReelInfo};
-use std::time::Duration;
 
 /// One unauthenticated extraction strategy (see docs/EXTRACTION.md).
 pub(crate) trait Extractor: Send + Sync {
@@ -187,10 +186,13 @@ fn strip_query(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or(url)
 }
 
+/// reqwest-based fetcher, kept for the live (network) tests only.
+#[cfg(test)]
 pub(crate) struct ReqwestFetcher {
     client: reqwest::Client,
 }
 
+#[cfg(test)]
 impl ReqwestFetcher {
     pub(crate) fn new() -> Result<Self, ReelError> {
         let roots = rustls::RootCertStore {
@@ -209,8 +211,8 @@ impl ReqwestFetcher {
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::limited(5))
             .gzip(true)
             // Keep the anonymous cookies (csrftoken) Instagram sets on a first visit.
@@ -223,16 +225,61 @@ impl ReqwestFetcher {
     }
 }
 
-impl ReqwestFetcher {
-    /// Visits the home page once so Instagram sets its anonymous cookies (csrftoken),
-    /// as a browser would before opening a reel. Cookie-less clients get 429 + login
-    /// redirects on some networks. Best effort: failures are ignored.
-    pub(crate) async fn warm_up(&self) {
-        let r = self.get("https://www.instagram.com/", DESKTOP_UA).await;
-        tracing::debug!(status = ?r.map(|r| r.status), "cookie warm-up");
+/// Visits the home page once so Instagram sets its anonymous cookies (csrftoken),
+/// as a browser would before opening a reel. Cookie-less clients get 429 + login
+/// redirects on some networks. Best effort: failures are ignored.
+pub(crate) async fn warm_up<F: Fetcher>(fetcher: &F) {
+    let r = fetcher.get("https://www.instagram.com/", DESKTOP_UA).await;
+    tracing::debug!(status = ?r.map(|r| r.status), "cookie warm-up");
+}
+
+/// Fetcher backed by the host app's HTTP stack (OkHttp on Android), so requests carry
+/// the platform's TLS/HTTP fingerprint and cookie jar instead of rustls'.
+pub(crate) struct ForeignFetcher(pub(crate) std::sync::Arc<dyn crate::http::HttpClient>);
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, ReelError> + Send + 'static,
+) -> Result<T, ReelError> {
+    // The host call blocks (OkHttp `execute`): keep it off the async workers.
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| ReelError::Network {
+            detail: e.to_string(),
+        })?
+}
+
+impl Fetcher for ForeignFetcher {
+    async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError> {
+        let (client, url, ua) = (self.0.clone(), url.to_owned(), user_agent.to_owned());
+        let r = blocking(move || client.get(url, ua)).await?;
+        let status = r.status;
+        Ok(HttpResponse {
+            status,
+            final_url: r.final_url,
+            // Mirrors the reqwest fetcher: error bodies are not needed.
+            body: if status_error(status).is_some() {
+                String::new()
+            } else {
+                r.body
+            },
+        })
     }
 }
 
+impl super::verify::RangeFetcher for ForeignFetcher {
+    async fn get_range(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, ReelError> {
+        let (client, url) = (self.0.clone(), url.to_owned());
+        let r = blocking(move || client.get_range(url, start, len)).await?;
+        if let Some(e) = status_error(r.status) {
+            return Err(e);
+        }
+        let mut body = r.body;
+        body.truncate(len as usize);
+        Ok(body)
+    }
+}
+
+#[cfg(test)]
 impl super::verify::RangeFetcher for ReqwestFetcher {
     async fn get_range(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, ReelError> {
         let net = |e: reqwest::Error| ReelError::Network {
@@ -265,6 +312,7 @@ impl super::verify::RangeFetcher for ReqwestFetcher {
     }
 }
 
+#[cfg(test)]
 impl Fetcher for ReqwestFetcher {
     async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError> {
         let net = |e: reqwest::Error| ReelError::Network {
@@ -508,6 +556,29 @@ mod tests {
         println!("live result: {:?}", r.map(|r| (r.status, r.body.len())));
     }
 
+    /// Host HTTP client for the live test, backed by reqwest (the app uses OkHttp).
+    struct LiveClient(ReqwestFetcher, tokio::runtime::Handle);
+    impl crate::http::HttpClient for LiveClient {
+        fn get(&self, url: String, ua: String) -> Result<crate::http::HttpReply, ReelError> {
+            let r = self.1.block_on(self.0.get(&url, &ua))?;
+            Ok(crate::http::HttpReply {
+                status: r.status,
+                final_url: r.final_url,
+                body: r.body,
+            })
+        }
+        fn get_range(
+            &self,
+            url: String,
+            start: u64,
+            len: u64,
+        ) -> Result<crate::http::RangeReply, ReelError> {
+            use super::super::verify::RangeFetcher;
+            let body = self.1.block_on(self.0.get_range(&url, start, len))?;
+            Ok(crate::http::RangeReply { status: 206, body })
+        }
+    }
+
     /// Live end-to-end check against a public reel (needs network; Instagram may
     /// change its markup or remove the reel): `cargo test -- --ignored live_page`.
     #[tokio::test]
@@ -520,9 +591,16 @@ mod tests {
         println!("{r:?}");
         assert!(r.video_url.starts_with("https://"));
         // Full path incl. the duration check on the real file.
-        let full = crate::fetch_reel("https://www.instagram.com/reel/Dgx01AvN394/?avpt=x".into())
-            .await
-            .unwrap();
+        let client = std::sync::Arc::new(LiveClient(
+            ReqwestFetcher::new().unwrap(),
+            tokio::runtime::Handle::current(),
+        ));
+        let full = crate::fetch_reel(
+            "https://www.instagram.com/reel/Dgx01AvN394/?avpt=x".into(),
+            client,
+        )
+        .await
+        .unwrap();
         let actual = super::super::verify::probe_duration_ms(&f, &full.video_url)
             .await
             .unwrap();

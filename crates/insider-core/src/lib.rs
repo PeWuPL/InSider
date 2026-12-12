@@ -5,8 +5,10 @@ uniffi::setup_scaffolding!();
 
 mod error;
 mod extract;
+mod http;
 
 pub use error::ReelError;
+pub use http::{HttpClient, HttpReply, RangeReply};
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ReelInfo {
@@ -65,11 +67,14 @@ pub fn extract_reel_link(text: String) -> Result<String, ReelError> {
 /// Resolves a reel link to playable media by trying each extractor in turn
 /// (see docs/EXTRACTION.md).
 #[uniffi::export(async_runtime = "tokio")]
-pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
+pub async fn fetch_reel(
+    url: String,
+    client: std::sync::Arc<dyn HttpClient>,
+) -> Result<ReelInfo, ReelError> {
     let url = normalize_url(url)?;
     let shortcode = parse_shortcode(&url)?;
-    let fetcher = extract::chain::ReqwestFetcher::new()?;
-    fetcher.warm_up().await;
+    let fetcher = extract::chain::ForeignFetcher(client);
+    extract::chain::warm_up(&fetcher).await;
     let info =
         extract::chain::run_chain_traced(&extract::chain::default_chain(), &fetcher, &shortcode)
             .await

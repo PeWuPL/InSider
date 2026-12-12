@@ -53,6 +53,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _warning = MutableStateFlow<String?>(null)
     val warning: StateFlow<String?> = _warning
 
+    /** Transport for Rust: the platform HTTP stack (and cookie jar), see [OkHttpReelClient]. */
+    private val httpClient = OkHttpReelClient()
+
     val reelPlayer = ReelPlayer(app) { _warning.value = it }
     private var job: Job? = null
 
@@ -93,7 +96,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = UiState.Loading
         job = viewModelScope.launch {
             try {
-                val reel = withContext(Dispatchers.IO) { fetchReel(link) }
+                val reel = withContext(Dispatchers.IO) { fetchReel(link, httpClient) }
                 reelPlayer.play(reel.videoUrl, reel.durationMs?.toLong(), autoplay = foreground)
                 _state.value = UiState.Ready(reel)
             } catch (e: CancellationException) {
