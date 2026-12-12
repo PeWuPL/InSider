@@ -40,6 +40,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent) {
-        intent.incomingText()?.let(vm::open)
+        intent.incomingText()?.let(vm::openExternal)
     }
 }

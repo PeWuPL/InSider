@@ -45,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -57,12 +59,18 @@ import androidx.media3.ui.compose.ContentFrame
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import uniffi.insider_core.Collection
 import uniffi.insider_core.ReelInfo
+import uniffi.insider_core.SavedReel
 import uniffi.insider_core.normalizeUrl
 
 @Composable
-fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
+fun PlayerScreen(vm: PlayerViewModel = viewModel(), lib: LibraryViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val saved by lib.saved.collectAsStateWithLifecycle()
+    val collections by lib.collections.collectAsStateWithLifecycle()
+    val filter by lib.filter.collectAsStateWithLifecycle()
+    val libMessage by lib.message.collectAsStateWithLifecycle()
     val warning by vm.warning.collectAsStateWithLifecycle()
     val link by vm.link.collectAsStateWithLifecycle()
 
@@ -72,7 +80,11 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     when (val s = state) {
         is UiState.Ready -> {
             BackHandler { vm.close() }
-            ReelScreen(s.reel, link, vm.reelPlayer.player, warning, onClose = vm::close)
+            ReelScreen(s.reel, link, vm.reelPlayer.player, warning, lib, onClose = vm::close)
+        }
+        UiState.Opening -> {
+            BackHandler { vm.close() }
+            OpeningScreen()
         }
         else -> HomeScreen(
             link = link,
@@ -80,7 +92,26 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
             onPaste = { vm.setLink(it.trim()) },
             state = s,
             onGo = { vm.open(link) },
+            saved = saved,
+            collections = collections,
+            filter = filter,
+            message = libMessage,
+            onDismissMessage = lib::dismissMessage,
+            onFilter = lib::setFilter,
+            onOpenSaved = { vm.open(it.url) },
+            onRename = lib::renameCollection,
+            onDeleteCollection = lib::deleteCollection,
+            onRemoveFromCollection = lib::removeFromCollection,
+            onUnsave = lib::unsave,
         )
+    }
+}
+
+/** Shown while a link from another app is resolved: black, with a throbber (no home screen flash). */
+@Composable
+private fun OpeningScreen() {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = Color.White)
     }
 }
 
@@ -91,17 +122,74 @@ private fun HomeScreen(
     onPaste: (String) -> Unit,
     state: UiState,
     onGo: () -> Unit,
+    saved: List<SavedReel>,
+    collections: List<Collection>,
+    filter: Long?,
+    message: String?,
+    onDismissMessage: () -> Unit,
+    onFilter: (Long?) -> Unit,
+    onOpenSaved: (SavedReel) -> Unit,
+    onRename: (Long, String) -> Unit,
+    onDeleteCollection: (Long) -> Unit,
+    onRemoveFromCollection: (String, Long) -> Unit,
+    onUnsave: (String) -> Unit,
 ) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val loading = state == UiState.Loading
     fun go() { if (link.isNotBlank() && !loading) onGo() }
 
-    Column(
-        Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(24.dp),
+    val hasLibrary = saved.isNotEmpty() || collections.isNotEmpty()
+    LazyColumn(
+        Modifier.fillMaxSize().systemBarsPadding().imePadding(),
+        contentPadding = PaddingValues(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = if (hasLibrary) Arrangement.Top else Arrangement.Center,
     ) {
+        item { Header(link, onLinkChange, onPaste, state, onGo, loading, ::go, clipboard, scope) }
+        if (hasLibrary) {
+            item {
+                Spacer(Modifier.height(24.dp))
+                Text("Saved", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                CollectionChips(collections, filter, onFilter, onRename, onDeleteCollection)
+                message?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable(onClick = onDismissMessage))
+                }
+            }
+            if (saved.isEmpty()) {
+                item {
+                    Text(
+                        if (filter == null) "No saved reels yet." else "No reels in this collection.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
+            }
+            items(saved, key = { it.shortcode }) { r ->
+                SavedRow(
+                    r, collections.firstOrNull { it.id == filter },
+                    onOpen = { onOpenSaved(r) },
+                    onRemoveFromCollection = { filter?.let { onRemoveFromCollection(r.shortcode, it) } },
+                    onUnsave = { onUnsave(r.shortcode) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(
+    link: String,
+    onLinkChange: (String) -> Unit,
+    onPaste: (String) -> Unit,
+    state: UiState,
+    onGo: () -> Unit,
+    loading: Boolean,
+    go: () -> Unit,
+    clipboard: androidx.compose.ui.platform.Clipboard,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Logo(Modifier.size(96.dp))
         Spacer(Modifier.height(16.dp))
         Text("InSider", style = MaterialTheme.typography.displaySmall)
@@ -173,13 +261,16 @@ private fun Logo(modifier: Modifier = Modifier) {
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @Composable
-private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: String?, onClose: () -> Unit) {
+private fun ReelScreen(
+    reel: ReelInfo, link: String, player: Player, warning: String?, lib: LibraryViewModel, onClose: () -> Unit,
+) {
     var playing by remember { mutableStateOf(player.isPlaying) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     var liked by rememberSaveable { mutableStateOf(false) }
     var showVolume by remember { mutableStateOf(false) }
+    var showSave by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(player.volume) }
     val context = LocalContext.current
 
@@ -256,6 +347,9 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
                     tint = if (liked) Color(0xFFFF3B5C) else Color.White,
                 )
             }
+            ActionButton(onClick = { showSave = true }, label = "Save") {
+                Icon(BookmarkIcon, null, tint = Color.White)
+            }
             ActionButton(onClick = {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -302,6 +396,7 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        if (showSave) SaveSheet(reel, lib, onDismiss = { showSave = false })
     }
 }
 
