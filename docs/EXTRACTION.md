@@ -33,3 +33,5 @@ TLS uses rustls with bundled `webpki-roots` (HTTP/2 with HTTP/1.1 fallback), not
 **Not working:** with other User-Agents (Android Chrome, link-preview crawler) both the embed page and the reel page returned a generic JS shell with no media data; `og:video` is absent even when `og:*` tags exist. `embed.rs` and `og.rs` are kept as fallbacks but their fixtures are reconstructed and unverified.
 
 Live check: `cargo test -p insider-core live_page -- --ignored --nocapture`. Fixtures for the page extractor are hand-made with invented data in the real shape.
+
+**Anonymous cookies:** `fetch_reel` first GETs `https://www.instagram.com/` (cookie jar enabled) so Instagram sets its anonymous `csrftoken`, like a browser visit; some networks answer cookie-less clients with 429 + a login redirect. No login or session is used.
