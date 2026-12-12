@@ -2,5 +2,11 @@
 1. Skeleton: Rust core stub, build scripts, CI (done)
 2. Android Gradle project (Compose + Media3), stub playback (done)
 3. Real extractor + fixtures
-4. Player UI, share-intent (open reel links from other apps)
-5. Caching, error UX, hardening
+4. Player UI
+5. Link handling: open reel links in InSider, strip tracking params (`?si=`)
+6. Storage and collections (save reel to a collection)
+7. Downloads
+8. Encrypted export/import
+9. Caching, error UX, hardening
+
+Details for 5–8: [FEATURES.md](FEATURES.md).
