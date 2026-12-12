@@ -331,6 +331,7 @@ mod tests {
             duration_ms: Some(1000),
             comment_count: None,
             comments: vec![],
+            music: None,
         }
     }
 

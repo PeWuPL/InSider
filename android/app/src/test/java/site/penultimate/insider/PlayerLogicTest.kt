@@ -76,4 +76,17 @@ class PlayerLogicTest {
         assertEquals("8 comments", commentsSummary(8, null))
         assertEquals("Showing 8 of 120 comments", commentsSummary(8, 120))
     }
+
+    @Test fun songLinksSearchArtistAndTitle() {
+        val links = musicLinks(uniffi.insider_core.Music("Song & Dance", "The Band", false))
+        assertEquals(3, links.size)
+        assertEquals("https://www.youtube.com/results?search_query=The+Band+Song+%26+Dance", links[0].url)
+        assertEquals("https://music.youtube.com/search?q=The+Band+Song+%26+Dance", links[1].url)
+        assertEquals("https://open.spotify.com/search/The%20Band%20Song%20%26%20Dance", links[2].url)
+        assertEquals("https://www.youtube.com/results?search_query=Solo", musicLinks(uniffi.insider_core.Music("Solo", null, false))[0].url)
+    }
+
+    @Test fun originalAudioHasNoLinks() {
+        assertEquals(emptyList<MusicLink>(), musicLinks(uniffi.insider_core.Music("Original audio", "x", true)))
+    }
 }

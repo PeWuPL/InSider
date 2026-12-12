@@ -23,6 +23,17 @@ pub struct ReelInfo {
     pub comment_count: Option<u64>,
     /// Comments the logged-out page embeds (a first batch only); empty when none.
     pub comments: Vec<Comment>,
+    /// The audio track (licensed song or original sound), when the page names one.
+    pub music: Option<Music>,
+}
+
+/// The sound of a reel. Metadata only: the audio itself is part of the video.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Music {
+    pub title: String,
+    pub artist: Option<String>,
+    /// True for "Original audio" made by the author; there is no song to look up.
+    pub is_original: bool,
 }
 
 /// A top-level comment on a reel. Never stored or exported (see docs/FEATURES.md).

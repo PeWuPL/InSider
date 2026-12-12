@@ -65,6 +65,7 @@ pub(crate) fn parse_embed(html: &str, shortcode: &str) -> Result<ReelInfo, Embed
         duration_ms: None,
         comment_count: None,
         comments: vec![],
+        music: None,
     })
 }
 

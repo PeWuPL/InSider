@@ -42,6 +42,32 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 - Comments are fetched with the reel, not stored; they are not part of the export.
 - Replies, posting, liking and pagination are out of scope.
 
+## Music info (done)
+- `ReelInfo.music` (`Music{title, artist, is_original}`) comes from the page's `clips_metadata`. A music-note button sits at the lower right of the player, beside the author/caption. It opens a sheet with the song and search links (YouTube, YouTube Music, Spotify; Instagram exposes no track id, so these are searches built from "artist title", opened only on tap).
+- **Verified live:** original audio (`original_sound_info.original_audio_title`, `ig_artist.username`); the sheet then shows no links. **Unverified:** licensed songs, read from `music_info.music_asset_info{title,display_artist}` (Instagram API shape); confirm on a reel with a licensed song.
+
+## Image slideshows with music (planned, M12)
+A slideshow is a photo carousel post (`/p/<code>/`, `media_type` 8, `carousel_media[]`) with a song attached. `parse_shortcode` already accepts `/p/` links, but the extractor only looks for `video_versions`, so these links fail today.
+
+**Spike first (blocks everything else; needs a public sample link):**
+1. Does the logged-out `/p/<code>/` page embed `carousel_media` with `image_versions2.candidates[].url` for every slide?
+2. Where is the song: `clips_metadata.music_info` or a post-level music field? Is there a playable URL (`music_asset_info.progressive_download_url`), or title/artist only?
+3. Are image and audio URLs plain and cookie-free like the reel `.mp4`, and how fast do they expire?
+If there is no audio URL, play the slides silently with the song info and search links (the music button already covers that). Never log in or bypass authentication.
+
+**Core model.** Extend `ReelInfo` with `slides: Vec<Slide{image_url, video_url: Option}>` and `audio_url: Option<String>`. A plain reel has no slides and keeps `video_url`; a slideshow sets `video_url` empty. `page.rs` gets a `find_carousel` next to `find_media`; the chain and error mapping do not change. Store and export keep metadata only (cover = first slide); CDN URLs are never stored (they expire).
+
+**Player.**
+- A `HorizontalPager` of slides (Coil `AsyncImage`; new dependency, uses the existing OkHttp) over the same black screen and action column, so Like, Save, Share, Comments and Music work unchanged.
+- Audio plays in the existing ExoPlayer (one media item = the song, looped), so pause, volume, focus and the lifecycle rules are reused.
+- Auto-advance: slide duration = clamp(song length / slides, 2 s, 5 s); the pager pauses with the audio; the user can swipe at any time and auto-advance resumes from there. After the last slide: replay from the first (same as finished video).
+- The seek bar maps to total time and moves the pager; tap pauses and resumes.
+- Mixed carousels (videos among the images): out of scope at first; show video slides as their cover image.
+
+**Later milestones:** downloads (M7) save images and audio; export is unchanged.
+
+**Tests.** Parser tests on a hand-made carousel fixture in the real shape (like `page_reel.html`); pure Kotlin tests for the slide timing and seek-to-slide mapping; one `#[ignore]`d live test.
+
 ## Crates / libraries to add when needed
 `rusqlite` (bundled), `chacha20poly1305`, `argon2`, `hex`, `getrandom`, `zeroize`; Android: `androidx.work:work-runtime-ktx`.
 

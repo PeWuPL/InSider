@@ -274,6 +274,7 @@ private fun ReelScreen(
     var showVolume by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     var showComments by remember { mutableStateOf(false) }
+    var showMusic by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(player.volume) }
     val context = LocalContext.current
     val savedCodes by lib.savedCodes.collectAsStateWithLifecycle()
@@ -387,12 +388,22 @@ private fun ReelScreen(
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth().navigationBarsPadding()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
-                .padding(start = 16.dp, end = 72.dp, top = 32.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 32.dp, bottom = 8.dp),
         ) {
             warning?.let { Text(it, color = MaterialTheme.colorScheme.errorContainer) }
-            reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White) }
-            reel.caption?.let {
-                Text(it, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White) }
+                    reel.caption?.let {
+                        Text(it, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                // Lower right, beside the title: what song this is.
+                reel.music?.let {
+                    ActionButton(onClick = { showMusic = true }, label = "Music: ${it.title}") {
+                        Icon(MusicIcon, null, tint = Color.White)
+                    }
+                }
             }
             Text(
                 "${formatTime(positionMs)} / ${formatTime(durationMs)}",
@@ -406,6 +417,7 @@ private fun ReelScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        reel.music?.let { if (showMusic) MusicSheet(it, onDismiss = { showMusic = false }) }
         if (showComments) CommentsSheet(reel, onDismiss = { showComments = false })
         if (showSave) SaveSheet(reel, lib, onDismiss = { showSave = false })
     }

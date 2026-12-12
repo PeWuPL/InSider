@@ -7,7 +7,7 @@
 //! `user.username`. Other User-Agents (Android Chrome, link-preview crawlers)
 //! get a generic shell without this data. Expect breakage.
 
-use crate::{Comment, ReelInfo};
+use crate::{Comment, Music, ReelInfo};
 use serde_json::Value;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -88,6 +88,7 @@ fn find_media(v: &Value, shortcode: &str) -> Option<ReelInfo> {
                         .and_then(super::verify::manifest_duration_ms),
                     comment_count: o.get("comment_count").and_then(Value::as_u64),
                     comments: Vec::new(),
+                    music: parse_music(o.get("clips_metadata")),
                 });
             }
             o.values().find_map(|c| find_media(c, shortcode))
@@ -95,6 +96,32 @@ fn find_media(v: &Value, shortcode: &str) -> Option<ReelInfo> {
         Value::Array(a) => a.iter().find_map(|c| find_media(c, shortcode)),
         _ => None,
     }
+}
+
+/// Sound of the reel. A licensed song is `music_info.music_asset_info{title,display_artist}`
+/// (shape from Instagram's API, not yet seen live); otherwise `original_sound_info`
+/// (verified live) names the author's own audio.
+fn parse_music(clips: Option<&Value>) -> Option<Music> {
+    let clips = clips?;
+    let text = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    if let Some(title) = text(clips.pointer("/music_info/music_asset_info/title")) {
+        return Some(Music {
+            title,
+            artist: text(clips.pointer("/music_info/music_asset_info/display_artist")),
+            is_original: false,
+        });
+    }
+    let original = clips.get("original_sound_info")?;
+    Some(Music {
+        title: text(original.get("original_audio_title"))?,
+        artist: text(original.pointer("/ig_artist/username")),
+        is_original: true,
+    })
 }
 
 /// Top-level comments of the first `comments_connection` that belongs to `shortcode`
@@ -192,6 +219,38 @@ mod tests {
                     created_at: None,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn parses_original_sound() {
+        let r = parse_page(REEL, "Abc123XyZ_9").unwrap();
+        assert_eq!(
+            r.music,
+            Some(Music {
+                title: "Original audio".into(),
+                artist: Some("some_user".into()),
+                is_original: true,
+            })
+        );
+    }
+
+    #[test]
+    fn parses_licensed_song_and_missing_music() {
+        let clips = serde_json::json!({"music_info": {"music_asset_info":
+            {"title": " Song ", "display_artist": "Band"}}, "original_sound_info": null});
+        assert_eq!(
+            parse_music(Some(&clips)),
+            Some(Music {
+                title: "Song".into(),
+                artist: Some("Band".into()),
+                is_original: false
+            })
+        );
+        assert_eq!(parse_music(None), None);
+        assert_eq!(
+            parse_music(Some(&serde_json::json!({"music_info": null}))),
+            None
         );
     }
 

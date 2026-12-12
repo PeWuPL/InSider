@@ -32,6 +32,8 @@ TLS uses rustls with bundled `webpki-roots` (HTTP/2 with HTTP/1.1 fallback), not
 
 **Comments:** the same block holds `comments_connection{edges[{node{user.username,text,comment_like_count,created_at}}]}` (sibling of the media object, same `code`) and the media has `comment_count`. Only a first batch is embedded.
 
+**Music:** media `clips_metadata` has `original_sound_info{original_audio_title,ig_artist.username}` (verified) and `music_info.music_asset_info{title,display_artist}` for licensed songs (unverified).
+
 **Not working:** with other User-Agents (Android Chrome, link-preview crawler) both the embed page and the reel page returned a generic JS shell with no media data; `og:video` is absent even when `og:*` tags exist. `embed.rs` and `og.rs` are kept as fallbacks but their fixtures are reconstructed and unverified.
 
 Live check: `cargo test -p insider-core live_page -- --ignored --nocapture`. Fixtures for the page extractor are hand-made with invented data in the real shape.

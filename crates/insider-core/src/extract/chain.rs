@@ -351,6 +351,7 @@ mod tests {
                     duration_ms: None,
                     comment_count: None,
                     comments: vec![],
+                    music: None,
                 })
             } else {
                 Err(ReelError::ParseFailed)
@@ -520,6 +521,7 @@ mod tests {
             .await
             .unwrap();
         println!("{r:?}");
+        println!("MUSIC {:?}", r.music);
         println!("COMMENTS {} of {:?}", r.comments.len(), r.comment_count);
         assert!(r.video_url.starts_with("https://"));
         // Full path incl. the duration check on the real file.

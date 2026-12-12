@@ -124,6 +124,7 @@ pub(crate) fn parse_og(html: &str, shortcode: &str) -> Result<ReelInfo, OgError>
         duration_ms: None,
         comment_count: None,
         comments: vec![],
+        music: None,
     })
 }
 
