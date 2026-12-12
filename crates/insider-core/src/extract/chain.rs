@@ -1,5 +1,7 @@
 //! Extractor chain: try each strategy in order, fall back on failure.
 
+use super::embed::{EmbedError, parse_embed};
+use super::og::{OgError, parse_og};
 use crate::{ReelError, ReelInfo};
 use std::time::Duration;
 
@@ -24,9 +26,11 @@ impl Extractor for EmbedExtractor {
     fn user_agent(&self) -> &'static str {
         BROWSER_UA
     }
-    fn parse(&self, _body: &str, _shortcode: &str) -> Result<ReelInfo, ReelError> {
-        // TODO(M3 integration): call parse_embed
-        Err(ReelError::ParseFailed)
+    fn parse(&self, body: &str, shortcode: &str) -> Result<ReelInfo, ReelError> {
+        parse_embed(body, shortcode).map_err(|e| match e {
+            EmbedError::LoginRequired => ReelError::LoginRequired,
+            EmbedError::NotVideo | EmbedError::Malformed => ReelError::ParseFailed,
+        })
     }
 }
 
@@ -41,9 +45,11 @@ impl Extractor for OgExtractor {
         // Link-preview crawler UA: Instagram serves og:* tags to these.
         "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uagent.php)"
     }
-    fn parse(&self, _body: &str, _shortcode: &str) -> Result<ReelInfo, ReelError> {
-        // TODO(M3 integration): call parse_og
-        Err(ReelError::ParseFailed)
+    fn parse(&self, body: &str, shortcode: &str) -> Result<ReelInfo, ReelError> {
+        parse_og(body, shortcode).map_err(|e| match e {
+            OgError::LoginRequired => ReelError::LoginRequired,
+            OgError::NoVideo | OgError::Malformed => ReelError::ParseFailed,
+        })
     }
 }
 

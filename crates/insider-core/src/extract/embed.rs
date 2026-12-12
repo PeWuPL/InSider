@@ -9,7 +9,6 @@
 //! Expect breakage; update the fixtures once the live format is checked.
 
 // Wired into the extractor chain by a later unit.
-#![allow(dead_code)]
 
 use crate::ReelInfo;
 use serde_json::Value;

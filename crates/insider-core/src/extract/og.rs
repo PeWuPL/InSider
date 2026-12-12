@@ -4,7 +4,6 @@
 //! are reconstructed from memory/docs, not captured from Instagram. Expect to adjust.
 
 // Not called until the fetch chain is wired in (sibling unit); drop then.
-#![allow(dead_code)]
 
 use scraper::{Html, Selector};
 
