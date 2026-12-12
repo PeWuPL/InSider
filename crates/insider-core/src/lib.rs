@@ -5,8 +5,10 @@ uniffi::setup_scaffolding!();
 
 mod error;
 mod extract;
+mod store;
 
-pub use error::ReelError;
+pub use error::{ReelError, StoreError};
+pub use store::{Collection, SavedReel, Store};
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ReelInfo {

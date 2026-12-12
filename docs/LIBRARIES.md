@@ -7,9 +7,11 @@
 | Async | tokio | |
 | HTML/JSON | scraper, serde_json, regex | meta tags, embedded JSON |
 | Errors | thiserror | |
+| Database | rusqlite (bundled SQLite) | no system SQLite dependency, same version on every device |
 | Android build | cargo-ndk | |
 | Player | Media3 ExoPlayer + media3-ui-compose | |
-| UI | Jetpack Compose, Material 3, Coil | |
+| UI | Jetpack Compose, Material 3 | |
+| Images | Coil 3 (compose + okhttp network) | saved-reel thumbnails |
 | Runtime | JNA (aar) | required by UniFFI Kotlin |
 
 Not chosen: hand-written JNI (`jni`, `robusta_jni`) — more boilerplate.

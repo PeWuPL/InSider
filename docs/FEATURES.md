@@ -5,6 +5,8 @@
 - Android cannot verify Instagram's domain, so links do not open InSider automatically. The user enables it under App info → Open by default → Add links (Android 12+). If the Instagram app is installed it also claims these links.
 - Fallback: a "paste link" button reading the clipboard.
 
+- Links from other apps (VIEW / share sheet) show a black screen with a throbber (`UiState.Opening`) while the reel loads, never the home screen. If loading fails, the home screen appears with the error.
+
 ## Link cleaning
 - `extract_reel_link(text)` finds the first reel link in free text (a shared message, the clipboard) and runs it through `normalize_url(input)`, the single entry point for every link (intent, share, clipboard, import). `fetch_reel` only receives its output.
 - It validates the host and shortcode and rebuilds `https://www.instagram.com/reel/<code>/`. The whole query string and fragment are dropped, so `si`, `igsh`, `igshid`, `utm_*` never reach the downloader and are never stored or exported.
@@ -18,7 +20,7 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 - CDN video URLs are not stored (they expire); they are re-resolved at play/download time.
 
 ## Collections
-"Save" on the player opens a sheet with existing collections and "New collection". Deleting a collection never deletes reels.
+"Save" on the player opens a sheet with existing collections (checkboxes) and "New collection"; saving with none ticked keeps the reel in "All". The home screen lists saved reels (thumbnail, author, caption) with collection chips; rename and delete apply to the selected collection. Deleting a collection never deletes reels. Opening a saved reel re-resolves its video URL.
 
 ## Downloads
 - WorkManager job → Rust `download_reel(shortcode, dest, progress_callback)` (UniFFI callback interface, streaming `reqwest`).

@@ -19,6 +19,7 @@ thiserror.workspace = true
 url.workspace = true
 serde_json.workspace = true
 scraper.workspace = true
+rusqlite.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros"] }
