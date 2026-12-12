@@ -273,8 +273,12 @@ private fun ReelScreen(
     var liked by rememberSaveable { mutableStateOf(false) }
     var showVolume by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
+    var showComments by remember { mutableStateOf(false) }
+    var showMusic by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(player.volume) }
     val context = LocalContext.current
+    val savedCodes by lib.savedCodes.collectAsStateWithLifecycle()
+    val isSaved = reel.shortcode in savedCodes
 
     // The reel background is always black: keep status/nav bar icons light, restore afterwards.
     val view = LocalView.current
@@ -320,7 +324,7 @@ private fun ReelScreen(
         Box(
             Modifier.fillMaxSize().clickable(
                 interactionSource = remember { MutableInteractionSource() }, indication = null,
-            ) { if (player.isPlaying) player.pause() else player.play() },
+            ) { togglePlayback(player) },
         )
         if (!playing) {
             Icon(
@@ -349,8 +353,13 @@ private fun ReelScreen(
                     tint = if (liked) Color(0xFFFF3B5C) else Color.White,
                 )
             }
+            if (reel.comments.isNotEmpty() || (reel.commentsCursor != null && reel.mediaId != null)) {
+                ActionButton(onClick = { showComments = true }, label = "Comments") {
+                    Icon(CommentIcon, null, tint = Color.White)
+                }
+            }
             ActionButton(onClick = { showSave = true }, label = "Save") {
-                Icon(BookmarkIcon, null, tint = Color.White)
+                Icon(if (isSaved) BookmarkIcon else BookmarkBorderIcon, null, tint = Color.White)
             }
             ActionButton(onClick = {
                 val send = Intent(Intent.ACTION_SEND).apply {
@@ -379,12 +388,22 @@ private fun ReelScreen(
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth().navigationBarsPadding()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
-                .padding(start = 16.dp, end = 72.dp, top = 32.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 32.dp, bottom = 8.dp),
         ) {
             warning?.let { Text(it, color = MaterialTheme.colorScheme.errorContainer) }
-            reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White) }
-            reel.caption?.let {
-                Text(it, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White) }
+                    reel.caption?.let {
+                        Text(it, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                // Lower right, beside the title: what song this is.
+                reel.music?.let {
+                    ActionButton(onClick = { showMusic = true }, label = "Music: ${it.title}") {
+                        Icon(MusicIcon, null, tint = Color.White)
+                    }
+                }
             }
             Text(
                 "${formatTime(positionMs)} / ${formatTime(durationMs)}",
@@ -395,9 +414,12 @@ private fun ReelScreen(
                 onValueChange = { dragging = true; positionMs = it.toLong() },
                 onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
                 valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                modifier = Modifier.fillMaxWidth(),
+                // Keep clear of the action column on the right.
+                modifier = Modifier.fillMaxWidth().padding(end = 64.dp),
             )
         }
+        reel.music?.let { if (showMusic) MusicSheet(it, onDismiss = { showMusic = false }) }
+        if (showComments) CommentsSheet(reel, onDismiss = { showComments = false })
         if (showSave) SaveSheet(reel, lib, onDismiss = { showSave = false })
     }
 }
@@ -437,6 +459,15 @@ private val MuteIcon: ImageVector = ImageVector.Builder(
         lineToRelative(2.3f, -2.3f); close()
     }
 }.build()
+
+/** Tap action: pause when playing; resume when paused; restart from the beginning when finished. */
+internal fun togglePlayback(player: Player) {
+    when {
+        player.isPlaying -> player.pause()
+        player.playbackState == Player.STATE_ENDED -> { player.seekToDefaultPosition(); player.play() }
+        else -> player.play()
+    }
+}
 
 internal fun formatTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)

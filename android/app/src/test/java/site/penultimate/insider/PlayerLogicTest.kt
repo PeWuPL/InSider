@@ -60,4 +60,44 @@ class PlayerLogicTest {
         assertNull(incomingText(Intent.ACTION_SEND, null, "  "))
         assertNull(incomingText(null, null, null))
     }
+
+    @Test fun commentAgeIsCompact() {
+        assertEquals("now", formatAge(1_000, 1_030))
+        assertEquals("5m", formatAge(1_000, 1_300))
+        assertEquals("3h", formatAge(0, 3 * 3_600 + 5))
+        assertEquals("2d", formatAge(0, 2 * 86_400))
+        assertEquals("2w", formatAge(0, 15 * 86_400))
+        assertEquals("1y", formatAge(0, 366 * 86_400))
+        assertEquals("now", formatAge(2_000, 1_000)) // clock skew
+    }
+
+    @Test fun commentsSummaryShowsPartialLists() {
+        assertEquals("1 comment", commentsSummary(1, 1))
+        assertEquals("8 comments", commentsSummary(8, null))
+        assertEquals("11 comments", commentsSummary(11, null))
+        assertEquals("101 comments", commentsSummary(101, 101))
+        assertEquals("Showing 8 of 120 comments", commentsSummary(8, 120))
+    }
+
+    @Test fun songLinksSearchArtistAndTitle() {
+        val links = musicLinks(uniffi.insider_core.Music("Song & Dance", "The Band", false))
+        assertEquals(3, links.size)
+        assertEquals("https://www.youtube.com/results?search_query=The+Band+Song+%26+Dance", links[0].url)
+        assertEquals("https://music.youtube.com/search?q=The+Band+Song+%26+Dance", links[1].url)
+        assertEquals("https://open.spotify.com/search/The%20Band%20Song%20%26%20Dance", links[2].url)
+        assertEquals("https://www.youtube.com/results?search_query=Solo", musicLinks(uniffi.insider_core.Music("Solo", null, false))[0].url)
+    }
+
+    @Test fun originalAudioHasNoLinks() {
+        assertEquals(emptyList<MusicLink>(), musicLinks(uniffi.insider_core.Music("Original audio", "x", true)))
+    }
+
+    @Test fun loadedCommentPagesAreMergedWithoutDuplicates() {
+        val a = uniffi.insider_core.Comment("1", "a", "one", 0UL, 1UL)
+        val b = uniffi.insider_core.Comment("2", "b", "two", 1UL, 2UL)
+        assertEquals(listOf(a, b), mergeComments(listOf(a), listOf(a, b)))
+        // Identical text without ids is never merged away.
+        val x = uniffi.insider_core.Comment(null, "c", "same", 0UL, 3UL)
+        assertEquals(listOf(x, x), mergeComments(listOf(x), listOf(x)))
+    }
 }
