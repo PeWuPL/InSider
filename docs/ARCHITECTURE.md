@@ -11,6 +11,7 @@ Compose UI ─▶ Kotlin (UniFFI bindings, JNA) ─▶ libinsider_core.so (Rust)
 - `crates/insider-core`: `fetch_reel(url) -> ReelInfo`, typed `ReelError`, extractors behind a trait with a fallback chain.
 - `crates/uniffi-bindgen`: generates Kotlin bindings from the built library.
 - `android/`: Gradle project (:app) — see ROADMAP.
+- `android/` UI: `PlayerViewModel` (load state, owns the player so it survives rotation) → `PlayerScreen` (link field, paste, loading/error, seek bar) → `ReelPlayer` (ExoPlayer + duration check).
 - ABIs: arm64-v8a, x86_64, armeabi-v7a via cargo-ndk.
 - UniFFI loads the library via JNA, which does not call `JNI_OnLoad`: avoid crates needing `ndk-context`.
 
