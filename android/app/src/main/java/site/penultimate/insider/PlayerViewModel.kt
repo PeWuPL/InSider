@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.insider_core.ReelException
 import uniffi.insider_core.ReelInfo
 import uniffi.insider_core.fetchReel
 
@@ -20,9 +21,23 @@ sealed interface UiState {
     data class Error(val message: String) : UiState
 }
 
-/** Text shown to the user for a failed load (ReelError messages are already readable). */
-internal fun messageFor(t: Throwable): String =
-    t.message?.takeIf { it.isNotBlank() } ?: "Something went wrong, try again."
+/**
+ * Text shown to the user for a failed load. The generated ReelException has an empty
+ * `message` for variants without fields, so each variant is mapped here.
+ */
+internal fun messageFor(t: Throwable): String = when (t) {
+    is ReelException.InvalidUrl -> "That is not a valid Instagram reel link."
+    is ReelException.NotFound -> "Reel not found (deleted or wrong link)."
+    is ReelException.LoginRequired -> "This reel is private or requires login."
+    is ReelException.RateLimited -> "Instagram is rate limiting requests, try again later."
+    is ReelException.Network -> "Network error: ${t.detail}"
+    is ReelException.ParseFailed -> "Could not extract the video from Instagram's response."
+    is ReelException.DurationMismatch ->
+        "The video is ${t.actualMs} ms but ${t.advertisedMs} ms was advertised; " +
+            "it may be cut short or ask you to log in."
+    else -> t.message?.takeIf { it.isNotBlank() }
+        ?: "Something went wrong (${t::class.simpleName}), try again."
+}
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<UiState>(UiState.Idle)
