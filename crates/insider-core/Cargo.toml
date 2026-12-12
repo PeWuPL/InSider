@@ -17,6 +17,7 @@ rustls = { version = "0.23", default-features = false, features = ["std", "aws_l
 webpki-roots = "1"
 thiserror.workspace = true
 url.workspace = true
+scraper.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros"] }
