@@ -27,8 +27,15 @@ pub fn parse_shortcode(input: &str) -> Result<String, ReelError> {
         return Err(ReelError::InvalidUrl);
     }
     let mut seg = url.path_segments().ok_or(ReelError::InvalidUrl)?;
-    match (seg.next(), seg.next()) {
-        (Some("reel" | "reels" | "p"), Some(code)) if !code.is_empty() => Ok(code.to_string()),
+    let (first, second) = (seg.next(), seg.next());
+    // `/<kind>/<code>` or the profile-scoped `/<user>/<kind>/<code>`.
+    let (kind, code) = match (first, second) {
+        (Some("reel" | "reels" | "p"), code) => (first, code),
+        (Some(user), Some(kind @ ("reel" | "p"))) if !user.is_empty() => (Some(kind), seg.next()),
+        _ => (None, None),
+    };
+    match (kind, code) {
+        (Some(_), Some(code)) if !code.is_empty() => Ok(code.to_string()),
         _ => Err(ReelError::InvalidUrl),
     }
 }
@@ -40,6 +47,19 @@ pub fn parse_shortcode(input: &str) -> Result<String, ReelError> {
 pub fn normalize_url(input: String) -> Result<String, ReelError> {
     let code = parse_shortcode(input.trim())?;
     Ok(format!("https://www.instagram.com/reel/{code}/"))
+}
+
+/// Finds the first reel link in free text (a shared message such as
+/// "Look at this https://www.instagram.com/reel/X/?igsh=y") and returns its canonical form.
+/// A bare link works too. Every link entry point (intent, share, clipboard) uses this.
+#[uniffi::export]
+pub fn extract_reel_link(text: String) -> Result<String, ReelError> {
+    text.split_whitespace()
+        // A link may be glued to text ("Look:https://...") or wrapped in punctuation.
+        .filter_map(|t| t.find("http").map(|i| &t[i..]))
+        .map(|t| t.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/'))
+        .find_map(|t| normalize_url(t.to_string()).ok())
+        .ok_or(ReelError::InvalidUrl)
 }
 
 /// Resolves a reel link to playable media by trying each extractor in turn
@@ -90,6 +110,51 @@ mod tests {
         assert!(normalize_url("https://evil.com/reel/ABC123/?si=1".into()).is_err());
         assert!(normalize_url("https://www.instagram.com/reel/?si=1".into()).is_err());
         assert!(normalize_url("not a url".into()).is_err());
+    }
+
+    #[test]
+    fn parses_profile_scoped_links() {
+        let want = "https://www.instagram.com/reel/ABC123/";
+        for input in [
+            "https://www.instagram.com/someone/reel/ABC123/?igsh=x",
+            "https://instagram.com/some.one_1/p/ABC123/",
+        ] {
+            assert_eq!(normalize_url(input.into()).unwrap(), want, "{input}");
+        }
+        assert!(normalize_url("https://www.instagram.com/someone/reel/".into()).is_err());
+        assert!(normalize_url("https://www.instagram.com/someone/stories/ABC123/".into()).is_err());
+        assert!(normalize_url("https://www.instagram.com/explore/tags/".into()).is_err());
+    }
+
+    #[test]
+    fn extracts_link_from_shared_text() {
+        let want = "https://www.instagram.com/reel/ABC123/";
+        for input in [
+            want,
+            "Look at this https://www.instagram.com/reel/ABC123/?igsh=MXx&utm_source=ig_web_button_share_sheet",
+            "https://www.instagram.com/reel/ABC123/?igsh=x\nsent from Instagram",
+            "see (https://instagram.com/someone/reel/ABC123/), nice",
+            "Look:https://www.instagram.com/reel/ABC123/!",
+            "[https://www.instagram.com/reel/ABC123/?si=1]",
+            "no good: https://evil.com/reel/ZZZ/ then https://www.instagram.com/reel/ABC123/",
+        ] {
+            assert_eq!(extract_reel_link(input.into()).unwrap(), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn extract_rejects_text_without_a_reel_link() {
+        for input in [
+            "",
+            "hello world",
+            "https://evil.com/reel/ABC123/",
+            "https://www.instagram.com/",
+        ] {
+            assert!(
+                matches!(extract_reel_link(input.into()), Err(ReelError::InvalidUrl)),
+                "{input}"
+            );
+        }
     }
 
     #[test]

@@ -5,10 +5,34 @@
         android:label="InSider"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Reel links tapped in other apps. Android cannot verify instagram.com, so the user
+                 must enable App info > Open by default > Add links (see docs/FEATURES.md). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="instagram.com" />
+                <data android:host="www.instagram.com" />
+                <data android:pathPrefix="/reel/" />
+                <data android:pathPrefix="/reels/" />
+                <data android:pathPrefix="/p/" />
+                <data android:pathPattern="/.*/reel/.*" />
+                <data android:pathPattern="/.*/p/.*" />
+            </intent-filter>
+            <!-- Share sheet: text containing a link. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
     </application>
