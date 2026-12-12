@@ -1,5 +1,6 @@
 package site.penultimate.insider
 
+import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -36,6 +37,8 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import uniffi.insider_core.ReelInfo
+import uniffi.insider_core.normalizeUrl
 
 @Composable
 fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
@@ -172,6 +176,21 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
     var volume by remember { mutableFloatStateOf(player.volume) }
     val context = LocalContext.current
 
+    // The reel background is always black: keep status/nav bar icons light, restore afterwards.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val prevStatus = controller?.isAppearanceLightStatusBars
+        val prevNav = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            prevStatus?.let { controller.isAppearanceLightStatusBars = it }
+            prevNav?.let { controller.isAppearanceLightNavigationBars = it }
+        }
+    }
+
     DisposableEffect(player) {
         val l = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
@@ -233,7 +252,8 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
             ActionButton(onClick = {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, link)
+                    // Share the canonical URL (tracking params stripped), not the pasted text.
+                    putExtra(Intent.EXTRA_TEXT, runCatching { normalizeUrl(link) }.getOrDefault(link.trim()))
                 }
                 context.startActivity(Intent.createChooser(send, null))
             }, label = "Share") { Icon(Icons.Default.Share, null, tint = Color.White) }
@@ -243,7 +263,7 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
                     Slider(
                         value = volume,
                         onValueChange = { volume = it; player.volume = it },
-                        modifier = Modifier.width(140.dp).rotate(-90f),
+                        modifier = Modifier.requiredWidth(140.dp).rotate(-90f),
                     )
                 }
             }
@@ -263,19 +283,17 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
             reel.caption?.let {
                 Text(it, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Slider(
-                    value = positionMs.toFloat(),
-                    onValueChange = { dragging = true; positionMs = it.toLong() },
-                    onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
-                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "${formatTime(positionMs)} / ${formatTime(durationMs)}",
-                    color = Color.White, style = MaterialTheme.typography.labelMedium,
-                )
-            }
+            Text(
+                "${formatTime(positionMs)} / ${formatTime(durationMs)}",
+                color = Color.White, style = MaterialTheme.typography.labelMedium,
+            )
+            Slider(
+                value = positionMs.toFloat(),
+                onValueChange = { dragging = true; positionMs = it.toLong() },
+                onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
+                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

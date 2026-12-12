@@ -62,6 +62,13 @@ class ReelPlayer(context: Context, private val onWarning: (String) -> Unit) {
 
     fun pause() { player.pause() }
 
+    /** Stops buffering and drops the media, so a late "ready" cannot raise a warning. */
+    fun stop() {
+        advertisedMs = null
+        player.stop()
+        player.clearMediaItems()
+    }
+
     fun release() {
         player.removeListener(listener)
         player.release()

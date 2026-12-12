@@ -79,7 +79,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     /** Leaves the reel view: stops playback and returns to the home screen. */
     fun close() {
         job?.cancel()
-        reelPlayer.pause()
+        reelPlayer.stop()
         _warning.value = null
         _state.value = UiState.Idle
     }
