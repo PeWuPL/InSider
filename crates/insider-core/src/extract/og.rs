@@ -121,6 +121,7 @@ pub(crate) fn parse_og(html: &str, shortcode: &str) -> Result<ReelInfo, OgError>
         thumbnail_url: meta(&doc, "og:image"),
         caption: d_caption.or(t_caption),
         author: d_author.or(t_author),
+        duration_ms: None,
     })
 }
 

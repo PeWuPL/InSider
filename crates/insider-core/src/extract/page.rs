@@ -80,6 +80,10 @@ fn find_media(v: &Value, shortcode: &str) -> Option<ReelInfo> {
                         .pointer("/user/username")
                         .and_then(Value::as_str)
                         .map(String::from),
+                    duration_ms: o
+                        .get("video_dash_manifest")
+                        .and_then(Value::as_str)
+                        .and_then(super::verify::manifest_duration_ms),
                 });
             }
             o.values().find_map(|c| find_media(c, shortcode))
@@ -109,6 +113,7 @@ mod tests {
         );
         assert_eq!(r.caption.as_deref(), Some("hello \u{1F634}\n#tag"));
         assert_eq!(r.author.as_deref(), Some("some_user"));
+        assert_eq!(r.duration_ms, Some(5633));
     }
 
     #[test]
