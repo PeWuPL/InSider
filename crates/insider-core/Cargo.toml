@@ -8,6 +8,15 @@ license.workspace = true
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
-uniffi.workspace = true
+uniffi = { workspace = true, features = ["tokio"] }
+tokio.workspace = true
+reqwest.workspace = true
+tracing.workspace = true
+# Explicit roots: reqwest's default rustls verifier needs JNI on Android (see ARCHITECTURE.md).
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+webpki-roots = "1"
 thiserror.workspace = true
 url.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }

@@ -3,11 +3,10 @@
 
 uniffi::setup_scaffolding!();
 
-#[derive(Debug, thiserror::Error, uniffi::Error)]
-pub enum ReelError {
-    #[error("not a valid Instagram reel URL")]
-    InvalidUrl,
-}
+mod error;
+mod extract;
+
+pub use error::ReelError;
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ReelInfo {
@@ -41,19 +40,14 @@ pub fn normalize_url(input: String) -> Result<String, ReelError> {
     Ok(format!("https://www.instagram.com/reel/{code}/"))
 }
 
-/// Stub: real extraction is added in a later milestone (see docs/EXTRACTION.md).
-#[uniffi::export]
-pub fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
+/// Resolves a reel link to playable media by trying each extractor in turn
+/// (see docs/EXTRACTION.md).
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
     let url = normalize_url(url)?;
     let shortcode = parse_shortcode(&url)?;
-    Ok(ReelInfo {
-        shortcode,
-        video_url:
-            "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4".into(),
-        thumbnail_url: None,
-        caption: Some("stub".into()),
-        author: None,
-    })
+    let fetcher = extract::chain::ReqwestFetcher::new()?;
+    extract::chain::run_chain(&extract::chain::default_chain(), &fetcher, &shortcode).await
 }
 
 #[cfg(test)]
