@@ -9,5 +9,6 @@
 8. Encrypted export/import
 9. Caching, error UX, hardening (release build, signing and README done)
 10. Material 3 UI, i18n, settings (cross-cutting; start alongside 5–6)
+11. Comments: read a reel's public comments in the player (feasibility spike first)
 
-Details for 5–8: [FEATURES.md](FEATURES.md). Releases: [RELEASING.md](RELEASING.md).
+Details for 5–8 and 11: [FEATURES.md](FEATURES.md). Releases: [RELEASING.md](RELEASING.md).

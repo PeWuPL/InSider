@@ -25,6 +25,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _collections = MutableStateFlow<List<Collection>>(emptyList())
     val collections: StateFlow<List<Collection>> = _collections
 
+    /** Shortcodes of every saved reel (ignores the collection filter), for the bookmark icon. */
+    private val _savedCodes = MutableStateFlow<Set<String>>(emptySet())
+    val savedCodes: StateFlow<Set<String>> = _savedCodes
+
     /** Collection filter of the saved list; null shows every saved reel. */
     private val _filter = MutableStateFlow<Long?>(null)
     val filter: StateFlow<Long?> = _filter
@@ -64,7 +68,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val filter = _filter.value?.takeIf { id -> collections.any { it.id == id } }
                 _filter.value = filter
                 _collections.value = collections
-                _saved.value = store.listSaved(filter)
+                val visible = store.listSaved(filter)
+                _saved.value = visible
+                _savedCodes.value = (if (filter == null) visible else store.listSaved(null))
+                    .map { it.shortcode }.toSet()
             } }
         } catch (e: CancellationException) {
             throw e

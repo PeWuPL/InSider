@@ -200,3 +200,16 @@ internal val BookmarkIcon: ImageVector = ImageVector.Builder(
         curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f); close()
     }
 }.build()
+
+/** Outlined bookmark glyph: shown when the reel is not saved anywhere. */
+internal val BookmarkBorderIcon: ImageVector = ImageVector.Builder(
+    "BookmarkBorder", 24.dp, 24.dp, 24f, 24f,
+).apply {
+    path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+        moveTo(17f, 3f); horizontalLineTo(7f); curveToRelative(-1.1f, 0f, -1.99f, 0.9f, -1.99f, 2f)
+        lineTo(5f, 21f); lineToRelative(7f, -3f); lineToRelative(7f, 3f); verticalLineTo(5f)
+        curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f); close()
+        moveTo(17f, 18f); lineToRelative(-5f, -2.18f); lineTo(7f, 18f); verticalLineTo(5f)
+        horizontalLineToRelative(10f); close()
+    }
+}.build()

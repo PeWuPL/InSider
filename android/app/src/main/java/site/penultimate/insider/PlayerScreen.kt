@@ -275,6 +275,8 @@ private fun ReelScreen(
     var showSave by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(player.volume) }
     val context = LocalContext.current
+    val savedCodes by lib.savedCodes.collectAsStateWithLifecycle()
+    val isSaved = reel.shortcode in savedCodes
 
     // The reel background is always black: keep status/nav bar icons light, restore afterwards.
     val view = LocalView.current
@@ -320,7 +322,7 @@ private fun ReelScreen(
         Box(
             Modifier.fillMaxSize().clickable(
                 interactionSource = remember { MutableInteractionSource() }, indication = null,
-            ) { if (player.isPlaying) player.pause() else player.play() },
+            ) { togglePlayback(player) },
         )
         if (!playing) {
             Icon(
@@ -350,7 +352,7 @@ private fun ReelScreen(
                 )
             }
             ActionButton(onClick = { showSave = true }, label = "Save") {
-                Icon(BookmarkIcon, null, tint = Color.White)
+                Icon(if (isSaved) BookmarkIcon else BookmarkBorderIcon, null, tint = Color.White)
             }
             ActionButton(onClick = {
                 val send = Intent(Intent.ACTION_SEND).apply {
@@ -437,6 +439,15 @@ private val MuteIcon: ImageVector = ImageVector.Builder(
         lineToRelative(2.3f, -2.3f); close()
     }
 }.build()
+
+/** Tap action: pause when playing; resume when paused; restart from the beginning when finished. */
+internal fun togglePlayback(player: Player) {
+    when {
+        player.isPlaying -> player.pause()
+        player.playbackState == Player.STATE_ENDED -> { player.seekToDefaultPosition(); player.play() }
+        else -> player.play()
+    }
+}
 
 internal fun formatTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
