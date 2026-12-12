@@ -3,7 +3,7 @@
 | Purpose | Choice | Why |
 |---|---|---|
 | FFI | uniffi 0.33 | Kotlin bindings, async → suspend |
-| HTTP | reqwest + rustls | no OpenSSL on Android |
+| HTTP | OkHttp (Kotlin, called from Rust via a UniFFI foreign trait); reqwest + rustls only in live tests | platform TLS/HTTP2; Instagram 429s the rustls client on some phone networks |
 | Async | tokio | |
 | HTML/JSON | scraper, serde_json, regex | meta tags, embedded JSON |
 | Errors | thiserror | |

@@ -38,3 +38,12 @@ impl ReelError {
         }
     }
 }
+
+/// A host-implemented callback (see `HttpClient`) threw something other than a `ReelError`.
+impl From<uniffi::UnexpectedUniFFICallbackError> for ReelError {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Network {
+            detail: e.reason.to_string(),
+        }
+    }
+}
