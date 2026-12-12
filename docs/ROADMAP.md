@@ -3,10 +3,11 @@
 2. Android Gradle project (Compose + Media3), stub playback (done)
 3. Real extractor + fixtures (done; verified live against a public reel)
 4. Player UI (done)
-5. Link handling: open reel links in InSider, strip tracking params (`?si=`)
+5. Link handling: open reel links in InSider, strip tracking params (`?si=`) (done; share-sheet check on a device pending)
 6. Storage and collections (save reel to a collection)
 7. Downloads
 8. Encrypted export/import
-9. Caching, error UX, hardening
+9. Caching, error UX, hardening (release build, signing and README done)
+10. Material 3 UI, i18n, settings (cross-cutting; start alongside 5–6)
 
 Details for 5–8: [FEATURES.md](FEATURES.md). Releases: [RELEASING.md](RELEASING.md).

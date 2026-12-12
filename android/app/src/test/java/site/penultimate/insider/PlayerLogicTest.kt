@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import android.content.Intent
 import uniffi.insider_core.ReelException
 
 class PlayerLogicTest {
@@ -37,5 +38,13 @@ class PlayerLogicTest {
     @Test fun formatsTime() {
         assertEquals("0:00", formatTime(-5))
         assertEquals("1:05", formatTime(65_400))
+    }
+
+    @Test fun incomingTextPicksTheRightField() {
+        assertEquals("https://x", incomingText(Intent.ACTION_VIEW, "https://x", "ignored"))
+        assertEquals("shared", incomingText(Intent.ACTION_SEND, "ignored", "shared"))
+        assertNull(incomingText(Intent.ACTION_MAIN, "https://x", "shared"))
+        assertNull(incomingText(Intent.ACTION_SEND, null, "  "))
+        assertNull(incomingText(null, null, null))
     }
 }

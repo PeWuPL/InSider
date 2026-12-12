@@ -1,12 +1,12 @@
 # Planned features (design notes)
 
 ## Open links in InSider
-- `MainActivity` intent-filters: `ACTION_VIEW` for `https` on `instagram.com` / `www.instagram.com`, paths `/reel/`, `/reels/`, `/p/`; plus `ACTION_SEND` `text/plain` for the share sheet.
+- `MainActivity` intent-filters: `ACTION_VIEW` for `https` on `instagram.com` / `www.instagram.com`, paths `/reel/`, `/reels/`, `/p/` and profile-scoped `/<user>/reel/`, `/<user>/p/`; plus `ACTION_SEND` `text/plain` for the share sheet.
 - Android cannot verify Instagram's domain, so links do not open InSider automatically. The user enables it under App info → Open by default → Add links (Android 12+). If the Instagram app is installed it also claims these links.
 - Fallback: a "paste link" button reading the clipboard.
 
 ## Link cleaning
-- `normalize_url(input)` in `insider-core` is the single entry point for every link (intent, share, clipboard, import). `fetch_reel` only receives its output.
+- `extract_reel_link(text)` finds the first reel link in free text (a shared message, the clipboard) and runs it through `normalize_url(input)`, the single entry point for every link (intent, share, clipboard, import). `fetch_reel` only receives its output.
 - It validates the host and shortcode and rebuilds `https://www.instagram.com/reel/<code>/`. The whole query string and fragment are dropped, so `si`, `igsh`, `igshid`, `utm_*` never reach the downloader and are never stored or exported.
 
 ## Storage

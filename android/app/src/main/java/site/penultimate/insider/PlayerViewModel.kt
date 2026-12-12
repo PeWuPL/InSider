@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.insider_core.ReelException
 import uniffi.insider_core.ReelInfo
+import uniffi.insider_core.extractReelLink
 import uniffi.insider_core.fetchReel
 
 sealed interface UiState {
@@ -43,6 +44,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<UiState>(UiState.Idle)
     val state: StateFlow<UiState> = _state
 
+    private val _link = MutableStateFlow("")
+    /** Text of the link field. Lives here so intents and the clipboard can fill it. */
+    val link: StateFlow<String> = _link
+
     private val _warning = MutableStateFlow<String?>(null)
     val warning: StateFlow<String?> = _warning
 
@@ -55,6 +60,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun setForeground(value: Boolean) {
         foreground = value
         if (!value) reelPlayer.pause()
+    }
+
+    fun setLink(value: String) { _link.value = value }
+
+    /**
+     * Single entry point for every link source (typed, pasted, VIEW intent, share sheet).
+     * [raw] may be a bare link or free text containing one; Rust finds and cleans it.
+     */
+    fun open(raw: String) {
+        val cleaned = try {
+            extractReelLink(raw)
+        } catch (e: ReelException) {
+            _link.value = raw.trim()
+            job?.cancel()
+            reelPlayer.pause()
+            _warning.value = null
+            _state.value = UiState.Error(messageFor(e))
+            return
+        }
+        _link.value = cleaned
+        load(cleaned)
     }
 
     /** Resolves the link in Rust (which strips tracking params first) and starts playback. */
