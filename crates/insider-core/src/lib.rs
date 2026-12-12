@@ -25,6 +25,17 @@ pub struct ReelInfo {
     pub comments: Vec<Comment>,
     /// The audio track (licensed song or original sound), when the page names one.
     pub music: Option<Music>,
+    /// Instagram's id of the post, needed to load more comments.
+    pub media_id: Option<String>,
+    /// Cursor of the next comment page (`fetch_more_comments`); None when the list is complete.
+    pub comments_cursor: Option<String>,
+}
+
+/// One page of comments and where the next one starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct CommentPage {
+    pub comments: Vec<Comment>,
+    pub next_cursor: Option<String>,
 }
 
 /// The sound of a reel. Metadata only: the audio itself is part of the video.
@@ -108,6 +119,19 @@ pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
         extract::verify::verify_duration(&fetcher, &info.video_url, advertised).await?;
     }
     Ok(info)
+}
+
+/// Loads the next page of comments with the cursor from `ReelInfo.comments_cursor` or a
+/// previous `CommentPage` (see docs/EXTRACTION.md). `media_id` is `ReelInfo.media_id`.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn fetch_more_comments(
+    url: String,
+    media_id: String,
+    after: String,
+) -> Result<CommentPage, ReelError> {
+    let shortcode = parse_shortcode(&normalize_url(url)?)?;
+    let fetcher = extract::chain::ReqwestFetcher::new()?;
+    extract::comments::fetch_page(&fetcher, &shortcode, &media_id, &after).await
 }
 
 #[cfg(test)]

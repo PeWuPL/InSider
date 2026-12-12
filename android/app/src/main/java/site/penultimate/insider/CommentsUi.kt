@@ -5,7 +5,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
@@ -14,7 +18,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 import uniffi.insider_core.Comment
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import uniffi.insider_core.ReelInfo
+import uniffi.insider_core.fetchMoreComments
 
 /** Compact age such as "now", "5m", "3h", "2d", "4w", "1y" (UTC-independent). */
 internal fun formatAge(createdAtSec: Long, nowSec: Long): String {
@@ -35,21 +42,59 @@ internal fun commentsSummary(shown: Int, total: Long?): String = when {
     else -> "Showing $shown of $total comments"
 }
 
+/** Appends a page to the list, dropping comments already shown (new ones can shift the pages). */
+internal fun mergeComments(shown: List<Comment>, page: List<Comment>): List<Comment> = (shown + page).distinct()
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CommentsSheet(reel: ReelInfo, onDismiss: () -> Unit) {
     val now = remember { System.currentTimeMillis() / 1000 }
+    var comments by remember { mutableStateOf(reel.comments) }
+    var cursor by remember { mutableStateOf(reel.commentsCursor) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val mediaId = reel.mediaId
+
+    fun loadMore() {
+        val after = cursor ?: return
+        val id = mediaId ?: return
+        if (loading) return
+        loading = true; error = null
+        scope.launch {
+            try {
+                val page = fetchMoreComments("https://www.instagram.com/p/${reel.shortcode}/", id, after)
+                comments = mergeComments(comments, page.comments)
+                cursor = page.nextCursor
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = messageFor(e)
+            }
+            loading = false
+        }
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding()) {
             Text("Comments", style = MaterialTheme.typography.titleLarge)
             Text(
-                commentsSummary(reel.comments.size, reel.commentCount?.toLong()),
+                commentsSummary(comments.size, reel.commentCount?.toLong()),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
             LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(reel.comments) { c -> CommentRow(c, now) }
-                item { Spacer(Modifier.height(16.dp)) }
+                items(comments) { c -> CommentRow(c, now) }
+                item {
+                    when {
+                        loading -> CircularProgressIndicator(Modifier.padding(8.dp))
+                        cursor != null && mediaId != null -> TextButton(onClick = { loadMore() }) {
+                            Text(if (error == null) "Load more comments" else "Retry")
+                        }
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Spacer(Modifier.height(16.dp))
+                }
             }
         }
     }

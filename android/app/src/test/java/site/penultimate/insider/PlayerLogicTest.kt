@@ -89,4 +89,10 @@ class PlayerLogicTest {
     @Test fun originalAudioHasNoLinks() {
         assertEquals(emptyList<MusicLink>(), musicLinks(uniffi.insider_core.Music("Original audio", "x", true)))
     }
+
+    @Test fun loadedCommentPagesAreMergedWithoutDuplicates() {
+        val a = uniffi.insider_core.Comment("a", "one", 0UL, 1UL)
+        val b = uniffi.insider_core.Comment("b", "two", 1UL, 2UL)
+        assertEquals(listOf(a, b), mergeComments(listOf(a), listOf(a, b)))
+    }
 }

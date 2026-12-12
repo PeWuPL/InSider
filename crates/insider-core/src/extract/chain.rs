@@ -35,7 +35,8 @@ impl Extractor for PageExtractor {
     }
 }
 
-const DESKTOP_UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+pub(crate) const DESKTOP_UA: &str =
+    "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
 impl Extractor for EmbedExtractor {
     fn name(&self) -> &'static str {
@@ -87,6 +88,19 @@ pub(crate) struct HttpResponse {
 /// Fetch abstraction so the chain can be tested with fake responses.
 pub(crate) trait Fetcher {
     async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError>;
+
+    /// POST of a urlencoded form with extra headers (comment pagination only).
+    async fn post_form(
+        &self,
+        _url: &str,
+        _user_agent: &str,
+        _headers: &[(&str, &str)],
+        _body: String,
+    ) -> Result<HttpResponse, ReelError> {
+        Err(ReelError::Network {
+            detail: "POST is not supported by this fetcher".into(),
+        })
+    }
 }
 
 /// Maps a non-success HTTP status to an error.
@@ -266,6 +280,47 @@ impl super::verify::RangeFetcher for ReqwestFetcher {
 }
 
 impl Fetcher for ReqwestFetcher {
+    async fn post_form(
+        &self,
+        url: &str,
+        user_agent: &str,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> Result<HttpResponse, ReelError> {
+        let net = |e: reqwest::Error| ReelError::Network {
+            detail: e.to_string(),
+        };
+        let mut req = self
+            .client
+            .post(url)
+            .header(reqwest::header::USER_AGENT, user_agent)
+            .header(reqwest::header::ACCEPT, "*/*")
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.5")
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .header("Sec-Fetch-Dest", "empty")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Site", "same-origin");
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let resp = req.body(body).send().await.map_err(net)?;
+        let status = resp.status().as_u16();
+        let final_url = resp.url().to_string();
+        let body = if status_error(status).is_some() {
+            String::new()
+        } else {
+            resp.text().await.map_err(net)?
+        };
+        Ok(HttpResponse {
+            status,
+            final_url,
+            body,
+        })
+    }
+
     async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError> {
         let net = |e: reqwest::Error| ReelError::Network {
             detail: e.to_string(),
@@ -352,6 +407,8 @@ mod tests {
                     comment_count: None,
                     comments: vec![],
                     music: None,
+                    media_id: None,
+                    comments_cursor: None,
                 })
             } else {
                 Err(ReelError::ParseFailed)

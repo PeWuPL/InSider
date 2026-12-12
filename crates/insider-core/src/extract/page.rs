@@ -7,7 +7,7 @@
 //! `user.username`. Other User-Agents (Android Chrome, link-preview crawlers)
 //! get a generic shell without this data. Expect breakage.
 
-use crate::{Comment, Music, ReelInfo};
+use crate::{Comment, CommentPage, Music, ReelInfo};
 use serde_json::Value;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -26,7 +26,9 @@ pub(crate) fn parse_page(html: &str, shortcode: &str) -> Result<ReelInfo, PageEr
         };
         if let Some(mut info) = find_media(&doc, shortcode) {
             // The comments sit next to the media object, in the same block.
-            info.comments = find_comments(&doc, shortcode);
+            let page = find_comments(&doc, shortcode);
+            info.comments = page.comments;
+            info.comments_cursor = page.next_cursor;
             return Ok(info);
         }
     }
@@ -88,6 +90,8 @@ fn find_media(v: &Value, shortcode: &str) -> Option<ReelInfo> {
                         .and_then(super::verify::manifest_duration_ms),
                     comment_count: o.get("comment_count").and_then(Value::as_u64),
                     comments: Vec::new(),
+                    media_id: o.get("pk").and_then(Value::as_str).map(String::from),
+                    comments_cursor: None,
                     music: parse_music(o.get("clips_metadata")),
                 });
             }
@@ -124,35 +128,57 @@ fn parse_music(clips: Option<&Value>) -> Option<Music> {
     })
 }
 
-/// Top-level comments of the first `comments_connection` that belongs to `shortcode`
-/// (or carries no `code`). Entries without text are skipped.
-fn find_comments(v: &Value, shortcode: &str) -> Vec<Comment> {
+/// Comments and the next cursor of the first `comments_connection` that belongs to
+/// `shortcode` (or carries no `code`). Entries without text are skipped.
+fn find_comments(v: &Value, shortcode: &str) -> CommentPage {
     match v {
         Value::Object(o) => {
-            if let Some(edges) = o
-                .get("comments_connection")
-                .and_then(|c| c.get("edges"))
-                .and_then(Value::as_array)
+            if let Some(conn) = o.get("comments_connection")
+                && conn.get("edges").is_some_and(Value::is_array)
                 && o.get("code")
                     .and_then(Value::as_str)
                     .is_none_or(|c| c == shortcode)
             {
-                return edges
-                    .iter()
-                    .filter_map(|e| parse_comment(e.get("node")?))
-                    .collect();
+                return parse_connection(conn);
             }
             o.values()
                 .map(|c| find_comments(c, shortcode))
-                .find(|c| !c.is_empty())
+                .find(|p| !p.comments.is_empty() || p.next_cursor.is_some())
                 .unwrap_or_default()
         }
         Value::Array(a) => a
             .iter()
             .map(|c| find_comments(c, shortcode))
-            .find(|c| !c.is_empty())
+            .find(|p| !p.comments.is_empty() || p.next_cursor.is_some())
             .unwrap_or_default(),
-        _ => Vec::new(),
+        _ => CommentPage::default(),
+    }
+}
+
+/// Parses a `comments_connection` object (embedded in the page and returned by the
+/// pagination query alike).
+pub(crate) fn parse_connection(conn: &Value) -> CommentPage {
+    let comments = conn
+        .get("edges")
+        .and_then(Value::as_array)
+        .map(|edges| {
+            edges
+                .iter()
+                .filter_map(|e| parse_comment(e.get("node")?))
+                .collect()
+        })
+        .unwrap_or_default();
+    let next_cursor = conn
+        .pointer("/page_info/has_next_page")
+        .and_then(Value::as_bool)
+        .filter(|more| *more)
+        .and_then(|_| conn.pointer("/page_info/end_cursor"))
+        .and_then(Value::as_str)
+        .filter(|c| !c.is_empty())
+        .map(String::from);
+    CommentPage {
+        comments,
+        next_cursor,
     }
 }
 
@@ -250,6 +276,20 @@ mod tests {
         assert_eq!(parse_music(None), None);
         assert_eq!(
             parse_music(Some(&serde_json::json!({"music_info": null}))),
+            None
+        );
+    }
+
+    #[test]
+    fn exposes_cursor_for_more_comments() {
+        let more = REEL.replace(
+            "\"end_cursor\":null,\"has_next_page\":false",
+            "\"end_cursor\":\"{\\\"c\\\":1}\",\"has_next_page\":true",
+        );
+        let r = parse_page(&more, "Abc123XyZ_9").unwrap();
+        assert_eq!(r.comments_cursor.as_deref(), Some("{\"c\":1}"));
+        assert_eq!(
+            parse_page(REEL, "Abc123XyZ_9").unwrap().comments_cursor,
             None
         );
     }

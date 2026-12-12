@@ -37,10 +37,10 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 
 ## Comments (done)
 - Read-only: a "Comments" action on the player opens a bottom sheet with the reel's top-level comments (author, text, likes, age).
-- **Verified live (2026-12-12, logged out):** the reel page JSON has a `comments_connection` next to the media object, plus `comment_count`. It is a first batch only (a reel with 9 comments returned 8 usable ones); `page_info.has_next_page` was false. More than the first batch would need a paginated endpoint, which is not used. The sheet says "Showing N of M" when the list is partial. The app never logs in or bypasses authentication.
+- **Verified live (2026-12-12, logged out):** the reel page JSON has a `comments_connection` next to the media object, plus `comment_count`. It is a first batch only (a reel with 9 comments returned 8 usable ones); `page_info.has_next_page` was false. The next pages come from the pagination query. The sheet says "Showing N of M" when the list is partial. The app never logs in or bypasses authentication.
 - `ReelInfo.comments` (`Comment{author, text, like_count, created_at}`) and `ReelInfo.comment_count` are filled by `PageExtractor`; the embed and OG extractors leave them empty. The action is hidden when the list is empty.
 - Comments are fetched with the reel, not stored; they are not part of the export.
-- Replies, posting, liking and pagination are out of scope.
+- "Load more comments" in the sheet fetches the next pages through the web client's logged-out GraphQL query (see EXTRACTION.md). Replies, posting and liking are out of scope.
 
 ## Music info (done)
 - `ReelInfo.music` (`Music{title, artist, is_original}`) comes from the page's `clips_metadata`. A music-note button sits at the lower right of the player, beside the author/caption. It opens a sheet with the song and search links (YouTube, YouTube Music, Spotify; Instagram exposes no track id, so these are searches built from "artist title", opened only on tap).

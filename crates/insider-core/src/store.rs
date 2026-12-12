@@ -332,6 +332,8 @@ mod tests {
             comment_count: None,
             comments: vec![],
             music: None,
+            media_id: None,
+            comments_cursor: None,
         }
     }
 
