@@ -52,6 +52,8 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/5
 
 pub(crate) struct HttpResponse {
     pub status: u16,
+    /// URL after redirects (login walls redirect to /accounts/login).
+    pub final_url: String,
     pub body: String,
 }
 
@@ -89,6 +91,7 @@ pub(crate) async fn run_chain<F: Fetcher>(
     for ex in extractors {
         tracing::debug!(extractor = ex.name(), "trying extractor");
         let result = match fetcher.get(&ex.url(shortcode), ex.user_agent()).await {
+            Ok(resp) if resp.final_url.contains("/accounts/login") => Err(ReelError::LoginRequired),
             Ok(resp) => match status_error(resp.status) {
                 Some(e) => Err(e),
                 None => ex.parse(&resp.body, shortcode),
@@ -157,13 +160,18 @@ impl Fetcher for ReqwestFetcher {
             .await
             .map_err(net)?;
         let status = resp.status().as_u16();
+        let final_url = resp.url().to_string();
         // Skip reading bodies of error responses.
         let body = if status_error(status).is_some() {
             String::new()
         } else {
             resp.text().await.map_err(net)?
         };
-        Ok(HttpResponse { status, body })
+        Ok(HttpResponse {
+            status,
+            final_url,
+            body,
+        })
     }
 }
 
@@ -180,6 +188,7 @@ mod tests {
             match self.0.get(ua).expect("unexpected ua") {
                 Ok((status, body)) => Ok(HttpResponse {
                     status: *status,
+                    final_url: String::new(),
                     body: (*body).into(),
                 }),
                 Err(e) => Err(e.clone()),
@@ -280,6 +289,24 @@ mod tests {
             let f = fake(a, b);
             assert_eq!(run_chain(&chain(), &f, "C").await.unwrap_err(), want);
         }
+    }
+
+    #[tokio::test]
+    async fn login_redirect_maps_to_login_required() {
+        struct Redirect;
+        impl Fetcher for Redirect {
+            async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
+                Ok(HttpResponse {
+                    status: 200,
+                    final_url: "https://www.instagram.com/accounts/login/?next=/reel/C/".into(),
+                    body: "good".into(),
+                })
+            }
+        }
+        assert_eq!(
+            run_chain(&chain(), &Redirect, "C").await.unwrap_err(),
+            ReelError::LoginRequired
+        );
     }
 
     #[tokio::test]

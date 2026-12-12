@@ -17,6 +17,7 @@ Private or login-gated reels must fail with a clear error; the app does not bypa
 | HTTP status | Error |
 |---|---|
 | 2xx | body passed to `parse` (failure: `ParseFailed`) |
+| redirect to `/accounts/login` | `LoginRequired` |
 | 404 | `NotFound` |
 | 401, 403 | `LoginRequired` |
 | 429 | `RateLimited` |
