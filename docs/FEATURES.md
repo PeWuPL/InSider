@@ -49,7 +49,7 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 ## Image slideshows with music (planned, M12)
 A slideshow is a photo carousel post (`/p/<code>/`, `media_type` 8, `carousel_media[]`) with a song attached. `parse_shortcode` already accepts `/p/` links, but the extractor only looks for `video_versions`, so these links fail today.
 
-**Spike first (blocks everything else). Status: item 1 and the URL part of 3 verified on a mixed carousel (see EXTRACTION.md); item 2 (the song) still needs a public slideshow that has one.**
+**Spike result (EXTRACTION.md): slides are available logged out (item 1, and the URL part of 3, verified on two carousels). The song is not (item 2): a post announced as having music exposes no music field.** So the plan is: **slideshow without sound**, with the music button hidden for these posts. Audio playback and the song sheet for slideshows are blocked on a logged-out source being found; the sections below that mention audio apply only if one is.
 1. Does the logged-out `/p/<code>/` page embed `carousel_media` with `image_versions2.candidates[].url` for every slide?
 2. Where is the song: `clips_metadata.music_info` or a post-level music field? Is there a playable URL (`music_asset_info.progressive_download_url`), or title/artist only?
 3. Are image and audio URLs plain and cookie-free like the reel `.mp4`, and how fast do they expire?
