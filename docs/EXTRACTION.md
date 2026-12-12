@@ -25,7 +25,7 @@ Private or login-gated reels must fail with a clear error; the app does not bypa
 
 When every extractor fails, the most specific error is returned: `LoginRequired` > `RateLimited` > `NotFound` > `Network` > `ParseFailed`. The chain is tested offline with a fake `Fetcher`; one `#[ignore]`d test hits the network (`cargo test -- --ignored`).
 
-TLS uses rustls with bundled `webpki-roots` (HTTP/1.1 only), not the platform verifier, which needs JNI/`ndk-context` on Android.
+TLS uses rustls with bundled `webpki-roots` (HTTP/2 with HTTP/1.1 fallback), not the platform verifier, which needs JNI/`ndk-context` on Android.
 
 ## Status (M3)
 **Working (verified live 2026-12-12, logged out):** the public page `https://www.instagram.com/reel/<code>/` fetched with a desktop Firefox User-Agent plus browser navigation headers (`Accept`, `Sec-Fetch-*`, `Upgrade-Insecure-Requests`; gzip is enough). It embeds media JSON in `<script type="application/json" data-sjs>` blocks: `code`, `video_versions[{type,url}]`, `display_uri`, `caption.text`, `user.username`. This is `extract/page.rs` (`PageExtractor`), first in the chain. The video URL is a plain `.mp4` that downloads without cookies.
@@ -33,3 +33,5 @@ TLS uses rustls with bundled `webpki-roots` (HTTP/1.1 only), not the platform ve
 **Not working:** with other User-Agents (Android Chrome, link-preview crawler) both the embed page and the reel page returned a generic JS shell with no media data; `og:video` is absent even when `og:*` tags exist. `embed.rs` and `og.rs` are kept as fallbacks but their fixtures are reconstructed and unverified.
 
 Live check: `cargo test -p insider-core live_page -- --ignored --nocapture`. Fixtures for the page extractor are hand-made with invented data in the real shape.
+
+**Anonymous cookies:** `fetch_reel` first GETs `https://www.instagram.com/` (cookie jar enabled) so Instagram sets its anonymous `csrftoken`, like a browser visit; some networks answer cookie-less clients with 429 + a login redirect. No login or session is used.

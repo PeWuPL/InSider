@@ -113,25 +113,63 @@ pub(crate) fn default_chain() -> Vec<Box<dyn Extractor>> {
 
 /// Runs extractors in order; the first success wins. If all fail, returns the
 /// most specific error (LoginRequired > RateLimited > NotFound > Network > ParseFailed).
+#[cfg(test)]
 pub(crate) async fn run_chain<F: Fetcher>(
     extractors: &[Box<dyn Extractor>],
     fetcher: &F,
     shortcode: &str,
 ) -> Result<ReelInfo, ReelError> {
+    run_chain_traced(extractors, fetcher, shortcode)
+        .await
+        .map_err(|(e, _)| e)
+}
+
+/// Like [`run_chain`], but on failure also returns a one-line summary of what each
+/// extractor saw (HTTP status, redirect target, error), for diagnosing device-specific
+/// failures such as login walls.
+pub(crate) async fn run_chain_traced<F: Fetcher>(
+    extractors: &[Box<dyn Extractor>],
+    fetcher: &F,
+    shortcode: &str,
+) -> Result<ReelInfo, (ReelError, String)> {
     let mut best: Option<ReelError> = None;
+    let mut trace: Vec<String> = Vec::new();
     for ex in extractors {
         tracing::debug!(extractor = ex.name(), "trying extractor");
+        let mut seen = String::new();
         let result = match fetcher.get(&ex.url(shortcode), ex.user_agent()).await {
-            Ok(resp) if resp.final_url.contains("/accounts/login") => Err(ReelError::LoginRequired),
-            Ok(resp) => match status_error(resp.status) {
-                Some(e) => Err(e),
-                None => ex.parse(&resp.body, shortcode),
-            },
+            // Instagram answers rate-limited clients with 429 *and* a login redirect:
+            // report the rate limit, not a (false) private reel.
+            Ok(resp) if resp.status != 429 && resp.final_url.contains("/accounts/login") => {
+                seen = format!(
+                    "HTTP {} redirected to {}",
+                    resp.status,
+                    strip_query(&resp.final_url)
+                );
+                Err(ReelError::LoginRequired)
+            }
+            Ok(resp) => {
+                seen = format!("HTTP {}", resp.status);
+                match status_error(resp.status) {
+                    Some(e) => Err(e),
+                    None => ex.parse(&resp.body, shortcode),
+                }
+            }
             Err(e) => Err(e),
         };
         match result {
             Ok(info) => return Ok(info),
             Err(e) => {
+                trace.push(format!(
+                    "{}: {}{e}",
+                    ex.name(),
+                    if seen.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{seen}, ")
+                    }
+                ));
+                tracing::warn!(extractor = ex.name(), "{}", trace.last().unwrap());
                 if best
                     .as_ref()
                     .is_none_or(|b| e.specificity() > b.specificity())
@@ -141,7 +179,12 @@ pub(crate) async fn run_chain<F: Fetcher>(
             }
         }
     }
-    Err(best.unwrap_or(ReelError::ParseFailed))
+    Err((best.unwrap_or(ReelError::ParseFailed), trace.join("; ")))
+}
+
+/// Drops the query string and fragment (may carry tokens) from a URL for display.
+fn strip_query(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
 }
 
 pub(crate) struct ReqwestFetcher {
@@ -162,18 +205,31 @@ impl ReqwestFetcher {
         })?
         .with_root_certificates(roots)
         .with_no_client_auth();
-        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+        // Offer h2 like a browser: Instagram answers HTTP/1.1-only clients differently (429 + login redirect on some networks).
+        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::limited(5))
             .gzip(true)
+            // Keep the anonymous cookies (csrftoken) Instagram sets on a first visit.
+            .cookie_store(true)
             .build()
             .map_err(|e| ReelError::Network {
                 detail: e.to_string(),
             })?;
         Ok(Self { client })
+    }
+}
+
+impl ReqwestFetcher {
+    /// Visits the home page once so Instagram sets its anonymous cookies (csrftoken),
+    /// as a browser would before opening a reel. Cookie-less clients get 429 + login
+    /// redirects on some networks. Best effort: failures are ignored.
+    pub(crate) async fn warm_up(&self) {
+        let r = self.get("https://www.instagram.com/", DESKTOP_UA).await;
+        tracing::debug!(status = ?r.map(|r| r.status), "cookie warm-up");
     }
 }
 
@@ -327,6 +383,42 @@ mod tests {
         assert_eq!(run_chain(&chain(), &f, "C").await.unwrap().video_url, "v-b");
         let f = fake(Ok((429, "")), Ok((200, "good")));
         assert_eq!(run_chain(&chain(), &f, "C").await.unwrap().video_url, "v-b");
+    }
+
+    #[tokio::test]
+    async fn trace_lists_each_extractor() {
+        let f = fake(Ok((403, "")), Ok((200, "junk")));
+        let (err, trace) = run_chain_traced(&chain(), &f, "C").await.unwrap_err();
+        assert_eq!(err, ReelError::LoginRequired);
+        assert!(trace.contains("HTTP 403"), "{trace}");
+        assert!(trace.contains("HTTP 200"), "{trace}");
+        assert_eq!(trace.matches("; ").count(), 1, "{trace}");
+    }
+
+    #[tokio::test]
+    async fn rate_limit_with_login_redirect_is_rate_limited() {
+        struct R;
+        impl Fetcher for R {
+            async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
+                Ok(HttpResponse {
+                    status: 429,
+                    final_url: "https://www.instagram.com/accounts/login/".into(),
+                    body: String::new(),
+                })
+            }
+        }
+        assert_eq!(
+            run_chain(&chain(), &R, "C").await.unwrap_err(),
+            ReelError::RateLimited
+        );
+    }
+
+    #[test]
+    fn strip_query_drops_tokens() {
+        assert_eq!(
+            strip_query("https://i.com/accounts/login/?next=%2Freel%2FX#a"),
+            "https://i.com/accounts/login/"
+        );
     }
 
     #[tokio::test]

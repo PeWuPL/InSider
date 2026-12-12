@@ -14,6 +14,9 @@ pub enum ReelError {
     Network { detail: String },
     #[error("could not extract media from the response")]
     ParseFailed,
+    /// Every extractor failed; `detail` lists what each one saw (status, redirect, error).
+    #[error("{reason} ({detail})")]
+    Diagnosed { reason: String, detail: String },
     #[error(
         "video length ({actual_ms} ms) differs from the advertised {advertised_ms} ms; it may be cut short or carry a login prompt"
     )]
@@ -30,6 +33,7 @@ impl ReelError {
             Self::Network { .. } => 2,
             Self::DurationMismatch { .. } => 1,
             Self::ParseFailed => 1,
+            Self::Diagnosed { .. } => 1,
             Self::InvalidUrl => 0,
         }
     }

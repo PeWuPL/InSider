@@ -64,7 +64,7 @@ import uniffi.insider_core.normalizeUrl
 fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val warning by vm.warning.collectAsStateWithLifecycle()
-    var link by rememberSaveable { mutableStateOf("") }
+    val link by vm.link.collectAsStateWithLifecycle()
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.setForeground(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.setForeground(false) }
@@ -76,15 +76,22 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
         }
         else -> HomeScreen(
             link = link,
-            onLinkChange = { link = it },
+            onLinkChange = vm::setLink,
+            onPaste = { vm.setLink(it.trim()) },
             state = s,
-            onGo = { vm.load(link) },
+            onGo = { vm.open(link) },
         )
     }
 }
 
 @Composable
-private fun HomeScreen(link: String, onLinkChange: (String) -> Unit, state: UiState, onGo: () -> Unit) {
+private fun HomeScreen(
+    link: String,
+    onLinkChange: (String) -> Unit,
+    onPaste: (String) -> Unit,
+    state: UiState,
+    onGo: () -> Unit,
+) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val loading = state == UiState.Loading
@@ -118,7 +125,7 @@ private fun HomeScreen(link: String, onLinkChange: (String) -> Unit, state: UiSt
                     TextButton(onClick = {
                         scope.launch {
                             clipboard.getClipEntry()?.clipData?.takeIf { it.itemCount > 0 }
-                                ?.getItemAt(0)?.text?.toString()?.let { onLinkChange(it.trim()) }
+                                ?.getItemAt(0)?.text?.toString()?.let(onPaste)
                         }
                     }) { Text("Paste") }
                 } else {
