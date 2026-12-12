@@ -2,6 +2,7 @@
 
 use super::embed::{EmbedError, parse_embed};
 use super::og::{OgError, parse_og};
+use super::page::parse_page;
 use crate::{ReelError, ReelInfo};
 use std::time::Duration;
 
@@ -15,6 +16,26 @@ pub(crate) trait Extractor: Send + Sync {
 
 pub(crate) struct EmbedExtractor;
 pub(crate) struct OgExtractor;
+
+/// Reel page fetched as a desktop browser; embeds media JSON (verified live).
+pub(crate) struct PageExtractor;
+
+impl Extractor for PageExtractor {
+    fn name(&self) -> &'static str {
+        "page"
+    }
+    fn url(&self, shortcode: &str) -> String {
+        format!("https://www.instagram.com/reel/{shortcode}/")
+    }
+    fn user_agent(&self) -> &'static str {
+        DESKTOP_UA
+    }
+    fn parse(&self, body: &str, shortcode: &str) -> Result<ReelInfo, ReelError> {
+        parse_page(body, shortcode).map_err(|_| ReelError::ParseFailed)
+    }
+}
+
+const DESKTOP_UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
 impl Extractor for EmbedExtractor {
     fn name(&self) -> &'static str {
@@ -83,7 +104,11 @@ pub(crate) fn status_error(status: u16) -> Option<ReelError> {
 
 /// Default chain, in priority order.
 pub(crate) fn default_chain() -> Vec<Box<dyn Extractor>> {
-    vec![Box::new(EmbedExtractor), Box::new(OgExtractor)]
+    vec![
+        Box::new(PageExtractor),
+        Box::new(EmbedExtractor),
+        Box::new(OgExtractor),
+    ]
 }
 
 /// Runs extractors in order; the first success wins. If all fail, returns the
@@ -161,7 +186,18 @@ impl Fetcher for ReqwestFetcher {
             .client
             .get(url)
             .header(reqwest::header::USER_AGENT, user_agent)
-            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header(
+                reqwest::header::ACCEPT,
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.5")
+            // Browser-like navigation headers: without them Instagram serves a
+            // data-less shell.
+            .header("Upgrade-Insecure-Requests", "1")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
+            .header("Sec-Fetch-User", "?1")
             .send()
             .await
             .map_err(net)?;
@@ -345,5 +381,18 @@ mod tests {
             .get(&OgExtractor.url("C0000000000"), OgExtractor.user_agent())
             .await;
         println!("live result: {:?}", r.map(|r| (r.status, r.body.len())));
+    }
+
+    /// Live end-to-end check against a public reel (needs network; Instagram may
+    /// change its markup or remove the reel): `cargo test -- --ignored live_page`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_page() {
+        let f = ReqwestFetcher::new().unwrap();
+        let r = run_chain(&default_chain(), &f, "Dgx01AvN394")
+            .await
+            .unwrap();
+        println!("{r:?}");
+        assert!(r.video_url.starts_with("https://"));
     }
 }

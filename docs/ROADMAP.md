@@ -1,7 +1,7 @@
 # Roadmap
 1. Skeleton: Rust core stub, build scripts, CI (done)
 2. Android Gradle project (Compose + Media3), stub playback (done)
-3. Real extractor + fixtures (done offline; live extraction against a real public reel still unverified)
+3. Real extractor + fixtures (done; verified live against a public reel)
 4. Player UI
 5. Link handling: open reel links in InSider, strip tracking params (`?si=`)
 6. Storage and collections (save reel to a collection)

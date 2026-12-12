@@ -28,4 +28,8 @@ When every extractor fails, the most specific error is returned: `LoginRequired`
 TLS uses rustls with bundled `webpki-roots` (HTTP/1.1 only), not the platform verifier, which needs JNI/`ndk-context` on Android.
 
 ## Status (M3)
-Both parsers (`extract/embed.rs`, `extract/og.rs`) are wired into the chain and tested on **reconstructed** fixtures. A live probe on 2026-12-12 with made-up shortcodes returned HTTP 200 with a ~600 KB generic "Instagram" JS app shell: no `og:*` tags, no `shortcode_media`. That does not show whether a real public reel serves usable data. Next step: capture real pages for a known public reel, replace the fixtures, and adjust the parsers.
+**Working (verified live 2026-12-12, logged out):** the public page `https://www.instagram.com/reel/<code>/` fetched with a desktop Firefox User-Agent plus browser navigation headers (`Accept`, `Sec-Fetch-*`, `Upgrade-Insecure-Requests`; gzip is enough). It embeds media JSON in `<script type="application/json" data-sjs>` blocks: `code`, `video_versions[{type,url}]`, `display_uri`, `caption.text`, `user.username`. This is `extract/page.rs` (`PageExtractor`), first in the chain. The video URL is a plain `.mp4` that downloads without cookies.
+
+**Not working:** with other User-Agents (Android Chrome, link-preview crawler) both the embed page and the reel page returned a generic JS shell with no media data; `og:video` is absent even when `og:*` tags exist. `embed.rs` and `og.rs` are kept as fallbacks but their fixtures are reconstructed and unverified.
+
+Live check: `cargo test -p insider-core live_page -- --ignored --nocapture`. Fixtures for the page extractor are hand-made with invented data in the real shape.

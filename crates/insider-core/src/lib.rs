@@ -67,6 +67,7 @@ mod tests {
         let want = "https://www.instagram.com/reel/ABC123/";
         for input in [
             "https://www.instagram.com/reel/ABC123/?si=abc",
+            "https://www.instagram.com/reel/ABC123/?avpt=bDV4N3oxenQ2dGto&foo=bar",
             "https://instagram.com/reel/ABC123?igsh=x&utm_source=y",
             "https://www.instagram.com/reel/ABC123/#frag",
             "https://www.instagram.com/reels/ABC123/?si=1",
