@@ -69,6 +69,7 @@ pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
     let url = normalize_url(url)?;
     let shortcode = parse_shortcode(&url)?;
     let fetcher = extract::chain::ReqwestFetcher::new()?;
+    fetcher.warm_up().await;
     let info =
         extract::chain::run_chain_traced(&extract::chain::default_chain(), &fetcher, &shortcode)
             .await

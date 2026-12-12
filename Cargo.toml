@@ -10,7 +10,7 @@ version = "0.1.0"
 [workspace.dependencies]
 uniffi = "0.33"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip", "http2", "cookies"] }
 scraper = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

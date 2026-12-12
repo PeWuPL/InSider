@@ -138,7 +138,9 @@ pub(crate) async fn run_chain_traced<F: Fetcher>(
         tracing::debug!(extractor = ex.name(), "trying extractor");
         let mut seen = String::new();
         let result = match fetcher.get(&ex.url(shortcode), ex.user_agent()).await {
-            Ok(resp) if resp.final_url.contains("/accounts/login") => {
+            // Instagram answers rate-limited clients with 429 *and* a login redirect:
+            // report the rate limit, not a (false) private reel.
+            Ok(resp) if resp.status != 429 && resp.final_url.contains("/accounts/login") => {
                 seen = format!(
                     "HTTP {} redirected to {}",
                     resp.status,
@@ -203,18 +205,31 @@ impl ReqwestFetcher {
         })?
         .with_root_certificates(roots)
         .with_no_client_auth();
-        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+        // Offer h2 like a browser: Instagram answers HTTP/1.1-only clients differently (429 + login redirect on some networks).
+        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::limited(5))
             .gzip(true)
+            // Keep the anonymous cookies (csrftoken) Instagram sets on a first visit.
+            .cookie_store(true)
             .build()
             .map_err(|e| ReelError::Network {
                 detail: e.to_string(),
             })?;
         Ok(Self { client })
+    }
+}
+
+impl ReqwestFetcher {
+    /// Visits the home page once so Instagram sets its anonymous cookies (csrftoken),
+    /// as a browser would before opening a reel. Cookie-less clients get 429 + login
+    /// redirects on some networks. Best effort: failures are ignored.
+    pub(crate) async fn warm_up(&self) {
+        let r = self.get("https://www.instagram.com/", DESKTOP_UA).await;
+        tracing::debug!(status = ?r.map(|r| r.status), "cookie warm-up");
     }
 }
 
@@ -378,6 +393,24 @@ mod tests {
         assert!(trace.contains("HTTP 403"), "{trace}");
         assert!(trace.contains("HTTP 200"), "{trace}");
         assert_eq!(trace.matches("; ").count(), 1, "{trace}");
+    }
+
+    #[tokio::test]
+    async fn rate_limit_with_login_redirect_is_rate_limited() {
+        struct R;
+        impl Fetcher for R {
+            async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
+                Ok(HttpResponse {
+                    status: 429,
+                    final_url: "https://www.instagram.com/accounts/login/".into(),
+                    body: String::new(),
+                })
+            }
+        }
+        assert_eq!(
+            run_chain(&chain(), &R, "C").await.unwrap_err(),
+            ReelError::RateLimited
+        );
     }
 
     #[test]
