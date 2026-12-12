@@ -3,11 +3,10 @@
 
 uniffi::setup_scaffolding!();
 
-#[derive(Debug, thiserror::Error, uniffi::Error)]
-pub enum ReelError {
-    #[error("not a valid Instagram reel URL")]
-    InvalidUrl,
-}
+mod error;
+mod extract;
+
+pub use error::ReelError;
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ReelInfo {
@@ -16,6 +15,8 @@ pub struct ReelInfo {
     pub thumbnail_url: Option<String>,
     pub caption: Option<String>,
     pub author: Option<String>,
+    /// Duration advertised by the page, in milliseconds (checked against the file).
+    pub duration_ms: Option<u64>,
 }
 
 /// Extracts the shortcode from `https://www.instagram.com/reel/<code>/...`.
@@ -32,18 +33,28 @@ pub fn parse_shortcode(input: &str) -> Result<String, ReelError> {
     }
 }
 
-/// Stub: real extraction is added in a later milestone (see docs/EXTRACTION.md).
+/// Canonical form of a reel link: `https://www.instagram.com/reel/<code>/`.
+/// Drops the query string and fragment (`si`, `igsh`, `utm_*`, ...), so tracking
+/// parameters never reach the extractor, the database or an export.
 #[uniffi::export]
-pub fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
+pub fn normalize_url(input: String) -> Result<String, ReelError> {
+    let code = parse_shortcode(input.trim())?;
+    Ok(format!("https://www.instagram.com/reel/{code}/"))
+}
+
+/// Resolves a reel link to playable media by trying each extractor in turn
+/// (see docs/EXTRACTION.md).
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
+    let url = normalize_url(url)?;
     let shortcode = parse_shortcode(&url)?;
-    Ok(ReelInfo {
-        shortcode,
-        video_url:
-            "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4".into(),
-        thumbnail_url: None,
-        caption: Some("stub".into()),
-        author: None,
-    })
+    let fetcher = extract::chain::ReqwestFetcher::new()?;
+    let info =
+        extract::chain::run_chain(&extract::chain::default_chain(), &fetcher, &shortcode).await?;
+    if let Some(advertised) = info.duration_ms {
+        extract::verify::verify_duration(&fetcher, &info.video_url, advertised).await?;
+    }
+    Ok(info)
 }
 
 #[cfg(test)]
@@ -56,6 +67,29 @@ mod tests {
             parse_shortcode("https://www.instagram.com/reel/ABC123/?igsh=x").unwrap(),
             "ABC123"
         );
+    }
+
+    #[test]
+    fn strips_tracking_params() {
+        let want = "https://www.instagram.com/reel/ABC123/";
+        for input in [
+            "https://www.instagram.com/reel/ABC123/?si=abc",
+            "https://www.instagram.com/reel/ABC123/?avpt=bDV4N3oxenQ2dGto&foo=bar",
+            "https://instagram.com/reel/ABC123?igsh=x&utm_source=y",
+            "https://www.instagram.com/reel/ABC123/#frag",
+            "https://www.instagram.com/reels/ABC123/?si=1",
+            "https://www.instagram.com/p/ABC123/extra/?si=1",
+            "  https://www.instagram.com/reel/ABC123/?si=1  ",
+        ] {
+            assert_eq!(normalize_url(input.into()).unwrap(), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn normalize_rejects_bad_links() {
+        assert!(normalize_url("https://evil.com/reel/ABC123/?si=1".into()).is_err());
+        assert!(normalize_url("https://www.instagram.com/reel/?si=1".into()).is_err());
+        assert!(normalize_url("not a url".into()).is_err());
     }
 
     #[test]

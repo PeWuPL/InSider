@@ -8,3 +8,4 @@ local.properties
 build/
 .idea/
 android/app/src/main/java/generated/
+.claude/settings.local.json

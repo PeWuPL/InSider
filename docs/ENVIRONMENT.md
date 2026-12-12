@@ -10,3 +10,8 @@ source scripts/env.sh
 ./scripts/build-android.sh      # .so per ABI + Kotlin bindings
 cargo test --all
 ```
+
+## Android app
+- SDK packages: `platforms;android-37.2` (Compose needs compileSdk 37.1+), build-tools 36.
+- The Gradle wrapper was generated once with Docker (`gradle:jdk21`); afterwards `cd android && ./gradlew assembleDebug` runs on the host. Run `./scripts/build-android.sh` first (native libs + Kotlin bindings).
+- AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0, Media3 1.11.1 (see `android/gradle/libs.versions.toml`).
