@@ -138,7 +138,9 @@ pub(crate) async fn run_chain_traced<F: Fetcher>(
         tracing::debug!(extractor = ex.name(), "trying extractor");
         let mut seen = String::new();
         let result = match fetcher.get(&ex.url(shortcode), ex.user_agent()).await {
-            Ok(resp) if resp.final_url.contains("/accounts/login") => {
+            // Instagram answers rate-limited clients with 429 *and* a login redirect:
+            // report the rate limit, not a (false) private reel.
+            Ok(resp) if resp.status != 429 && resp.final_url.contains("/accounts/login") => {
                 seen = format!(
                     "HTTP {} redirected to {}",
                     resp.status,
@@ -378,6 +380,24 @@ mod tests {
         assert!(trace.contains("HTTP 403"), "{trace}");
         assert!(trace.contains("HTTP 200"), "{trace}");
         assert_eq!(trace.matches("; ").count(), 1, "{trace}");
+    }
+
+    #[tokio::test]
+    async fn rate_limit_with_login_redirect_is_rate_limited() {
+        struct R;
+        impl Fetcher for R {
+            async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
+                Ok(HttpResponse {
+                    status: 429,
+                    final_url: "https://www.instagram.com/accounts/login/".into(),
+                    body: String::new(),
+                })
+            }
+        }
+        assert_eq!(
+            run_chain(&chain(), &R, "C").await.unwrap_err(),
+            ReelError::RateLimited
+        );
     }
 
     #[test]
