@@ -15,6 +15,7 @@ import uniffi.insider_core.ReelException
 import uniffi.insider_core.ReelInfo
 import uniffi.insider_core.extractReelLink
 import uniffi.insider_core.fetchReel
+import uniffi.insider_core.normalizeUrl
 
 sealed interface UiState {
     data object Idle : UiState
@@ -104,6 +105,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 val message = messageFor(e)
                 Log.w("insider", "load failed: $message", e)
+                if (e is ReelException.Diagnosed) {
+                    // Temporary diagnostics (429 on phone, works in Firefox): see ReelProbe.
+                    launch(Dispatchers.IO) { runCatching { ReelProbe.run(normalizeUrl(link)) } }
+                }
                 _state.value = UiState.Error(message)
             }
         }
