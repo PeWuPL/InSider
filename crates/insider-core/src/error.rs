@@ -10,8 +10,8 @@ pub enum ReelError {
     LoginRequired,
     #[error("rate limited by Instagram, try again later")]
     RateLimited,
-    #[error("network error: {message}")]
-    Network { message: String },
+    #[error("network error: {detail}")]
+    Network { detail: String },
     #[error("could not extract media from the response")]
     ParseFailed,
 }

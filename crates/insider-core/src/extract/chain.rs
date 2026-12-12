@@ -70,7 +70,7 @@ pub(crate) fn status_error(status: u16) -> Option<ReelError> {
         401 | 403 => Some(ReelError::LoginRequired),
         429 => Some(ReelError::RateLimited),
         other => Some(ReelError::Network {
-            message: format!("HTTP {other}"),
+            detail: format!("HTTP {other}"),
         }),
     }
 }
@@ -127,7 +127,7 @@ impl ReqwestFetcher {
         ))
         .with_safe_default_protocol_versions()
         .map_err(|e| ReelError::Network {
-            message: e.to_string(),
+            detail: e.to_string(),
         })?
         .with_root_certificates(roots)
         .with_no_client_auth();
@@ -140,7 +140,7 @@ impl ReqwestFetcher {
             .gzip(true)
             .build()
             .map_err(|e| ReelError::Network {
-                message: e.to_string(),
+                detail: e.to_string(),
             })?;
         Ok(Self { client })
     }
@@ -149,7 +149,7 @@ impl ReqwestFetcher {
 impl Fetcher for ReqwestFetcher {
     async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError> {
         let net = |e: reqwest::Error| ReelError::Network {
-            message: e.to_string(),
+            detail: e.to_string(),
         };
         let resp = self
             .client
@@ -274,9 +274,7 @@ mod tests {
 
     #[tokio::test]
     async fn most_specific_error_wins() {
-        let net = || ReelError::Network {
-            message: "x".into(),
-        };
+        let net = || ReelError::Network { detail: "x".into() };
         let cases = [
             (Ok((200, "junk")), Ok((403, "")), ReelError::LoginRequired),
             (Ok((403, "")), Ok((429, "")), ReelError::LoginRequired),
