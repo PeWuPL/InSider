@@ -15,6 +15,8 @@ pub struct ReelInfo {
     pub thumbnail_url: Option<String>,
     pub caption: Option<String>,
     pub author: Option<String>,
+    /// Duration advertised by the page, in milliseconds (checked against the file).
+    pub duration_ms: Option<u64>,
 }
 
 /// Extracts the shortcode from `https://www.instagram.com/reel/<code>/...`.
@@ -47,7 +49,12 @@ pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
     let url = normalize_url(url)?;
     let shortcode = parse_shortcode(&url)?;
     let fetcher = extract::chain::ReqwestFetcher::new()?;
-    extract::chain::run_chain(&extract::chain::default_chain(), &fetcher, &shortcode).await
+    let info =
+        extract::chain::run_chain(&extract::chain::default_chain(), &fetcher, &shortcode).await?;
+    if let Some(advertised) = info.duration_ms {
+        extract::verify::verify_duration(&fetcher, &info.video_url, advertised).await?;
+    }
+    Ok(info)
 }
 
 #[cfg(test)]

@@ -62,6 +62,7 @@ pub(crate) fn parse_embed(html: &str, shortcode: &str) -> Result<ReelInfo, Embed
         thumbnail_url,
         caption,
         author,
+        duration_ms: None,
     })
 }
 

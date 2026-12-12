@@ -177,6 +177,38 @@ impl ReqwestFetcher {
     }
 }
 
+impl super::verify::RangeFetcher for ReqwestFetcher {
+    async fn get_range(&self, url: &str, start: u64, len: u64) -> Result<Vec<u8>, ReelError> {
+        let net = |e: reqwest::Error| ReelError::Network {
+            detail: e.to_string(),
+        };
+        let resp = self
+            .client
+            .get(url)
+            .header(
+                reqwest::header::RANGE,
+                format!("bytes={start}-{}", start + len - 1),
+            )
+            .send()
+            .await
+            .map_err(net)?;
+        if let Some(e) = status_error(resp.status().as_u16()) {
+            return Err(e);
+        }
+        // A server ignoring Range answers 200 with the whole file: read only a prefix.
+        let mut body = Vec::new();
+        let mut resp = resp;
+        while let Some(chunk) = resp.chunk().await.map_err(net)? {
+            body.extend_from_slice(&chunk);
+            if body.len() as u64 >= len {
+                body.truncate(len as usize);
+                break;
+            }
+        }
+        Ok(body)
+    }
+}
+
 impl Fetcher for ReqwestFetcher {
     async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError> {
         let net = |e: reqwest::Error| ReelError::Network {
@@ -260,6 +292,7 @@ mod tests {
                     thumbnail_url: None,
                     caption: None,
                     author: None,
+                    duration_ms: None,
                 })
             } else {
                 Err(ReelError::ParseFailed)
@@ -394,5 +427,17 @@ mod tests {
             .unwrap();
         println!("{r:?}");
         assert!(r.video_url.starts_with("https://"));
+        // Full path incl. the duration check on the real file.
+        let full = crate::fetch_reel("https://www.instagram.com/reel/Dgx01AvN394/?avpt=x".into())
+            .await
+            .unwrap();
+        let actual = super::super::verify::probe_duration_ms(&f, &full.video_url)
+            .await
+            .unwrap();
+        println!(
+            "DURATION advertised {:?} ms, file {actual} ms",
+            full.duration_ms
+        );
+        assert!(full.duration_ms.is_some());
     }
 }

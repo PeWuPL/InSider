@@ -14,6 +14,10 @@ pub enum ReelError {
     Network { detail: String },
     #[error("could not extract media from the response")]
     ParseFailed,
+    #[error(
+        "video length ({actual_ms} ms) differs from the advertised {advertised_ms} ms; it may be cut short or carry a login prompt"
+    )]
+    DurationMismatch { advertised_ms: u64, actual_ms: u64 },
 }
 
 impl ReelError {
@@ -24,6 +28,7 @@ impl ReelError {
             Self::RateLimited => 4,
             Self::NotFound => 3,
             Self::Network { .. } => 2,
+            Self::DurationMismatch { .. } => 1,
             Self::ParseFailed => 1,
             Self::InvalidUrl => 0,
         }
