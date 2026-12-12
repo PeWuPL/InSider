@@ -213,11 +213,23 @@ impl ReqwestFetcher {
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::limited(5))
             .gzip(true)
+            // Keep the anonymous cookies (csrftoken) Instagram sets on a first visit.
+            .cookie_store(true)
             .build()
             .map_err(|e| ReelError::Network {
                 detail: e.to_string(),
             })?;
         Ok(Self { client })
+    }
+}
+
+impl ReqwestFetcher {
+    /// Visits the home page once so Instagram sets its anonymous cookies (csrftoken),
+    /// as a browser would before opening a reel. Cookie-less clients get 429 + login
+    /// redirects on some networks. Best effort: failures are ignored.
+    pub(crate) async fn warm_up(&self) {
+        let r = self.get("https://www.instagram.com/", DESKTOP_UA).await;
+        tracing::debug!(status = ?r.map(|r| r.status), "cookie warm-up");
     }
 }
 
