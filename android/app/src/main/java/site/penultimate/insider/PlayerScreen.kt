@@ -390,7 +390,9 @@ private fun ReelScreen(
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
                 .padding(start = 16.dp, end = 8.dp, top = 32.dp, bottom = 8.dp),
         ) {
-            warning?.let { Text(it, color = MaterialTheme.colorScheme.errorContainer) }
+            warning?.let {
+                Text(it, color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.padding(end = 64.dp))
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White) }
@@ -408,6 +410,7 @@ private fun ReelScreen(
             Text(
                 "${formatTime(positionMs)} / ${formatTime(durationMs)}",
                 color = Color.White, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(end = 64.dp),
             )
             Slider(
                 value = positionMs.toFloat(),
