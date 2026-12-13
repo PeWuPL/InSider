@@ -331,7 +331,7 @@ impl Fetcher for ReqwestFetcher {
         tracing::debug!(
             status,
             %final_url,
-            body_prefix = %body.chars().take(120).collect::<String>(),
+            body_len = body.len(),
             "POST finished"
         );
         Ok(HttpResponse {
