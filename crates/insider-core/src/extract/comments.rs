@@ -348,6 +348,11 @@ mod tests {
             more.comments.len(),
             more.next_cursor.is_some()
         );
-        assert!(!more.comments.is_empty());
+        // A repeat of the first page must not count as loading more.
+        assert!(
+            more.comments
+                .iter()
+                .any(|m| first.comments.iter().all(|f| f.id != m.id))
+        );
     }
 }
