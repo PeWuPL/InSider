@@ -23,6 +23,8 @@ Private or login-gated reels must fail with a clear error; the app does not bypa
 | 429 | `RateLimited` |
 | other / transport failure | `Network { message }` |
 
+A removed, restricted or mistyped post answers HTTP 200 with Instagram's error page (`canonicalRouteName` `comet.igweb.PolarisErrorRoute`), sometimes after a redirect to the author's profile; the page extractor maps it to `NotFound` (seen live 2026-12-20). `fetch_reel` returns `NotFound` as is, without the per-extractor trace.
+
 When every extractor fails, the most specific error is returned: `LoginRequired` > `RateLimited` > `NotFound` > `Network` > `ParseFailed`. The chain is tested offline with a fake `Fetcher`; one `#[ignore]`d test hits the network (`cargo test -- --ignored`).
 
 TLS uses rustls with bundled `webpki-roots` (HTTP/2 with HTTP/1.1 fallback), not the platform verifier, which needs JNI/`ndk-context` on Android.

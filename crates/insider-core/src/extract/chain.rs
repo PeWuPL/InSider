@@ -31,9 +31,19 @@ impl Extractor for PageExtractor {
         DESKTOP_UA
     }
     fn parse(&self, body: &str, shortcode: &str) -> Result<ReelInfo, ReelError> {
-        parse_page(body, shortcode).map_err(|_| ReelError::ParseFailed)
+        parse_page(body, shortcode).map_err(|_| {
+            if body.contains(ERROR_ROUTE) {
+                ReelError::NotFound
+            } else {
+                ReelError::ParseFailed
+            }
+        })
     }
 }
+
+/// Instagram answers HTTP 200 for a post it will not show (removed, wrong code, or a
+/// redirect to the author's profile) and renders its error page. This marks that page.
+const ERROR_ROUTE: &str = r#""canonicalRouteName":"comet.igweb.PolarisErrorRoute""#;
 
 pub(crate) const DESKTOP_UA: &str =
     "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -552,6 +562,15 @@ mod tests {
             let f = fake(a, b);
             assert_eq!(run_chain(&chain(), &f, "C").await.unwrap_err(), want);
         }
+    }
+
+    #[test]
+    fn error_page_means_not_available() {
+        let parse = |body: &str| PageExtractor.parse(body, "C").unwrap_err();
+        let page = r#"{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}"#;
+        assert_eq!(parse(page), ReelError::NotFound);
+        let post = r#"{"canonicalRouteName":"comet.igweb.PolarisLoggedOutDesktopWWWPostRoute"}"#;
+        assert_eq!(parse(post), ReelError::ParseFailed);
     }
 
     #[tokio::test]

@@ -113,14 +113,23 @@ pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
     let info =
         extract::chain::run_chain_traced(&extract::chain::default_chain(), &fetcher, &shortcode)
             .await
-            .map_err(|(e, detail)| ReelError::Diagnosed {
-                reason: e.to_string(),
-                detail,
-            })?;
+            .map_err(|(e, detail)| user_error(e, detail))?;
     if let Some(advertised) = info.duration_ms {
         extract::verify::verify_duration(&fetcher, &info.video_url, advertised).await?;
     }
     Ok(info)
+}
+
+/// The error `fetch_reel` reports when every extractor failed. An unavailable post is a
+/// plain answer for the user; other failures keep the per-extractor trace for diagnosis.
+fn user_error(e: ReelError, detail: String) -> ReelError {
+    match e {
+        ReelError::NotFound => ReelError::NotFound,
+        other => ReelError::Diagnosed {
+            reason: other.to_string(),
+            detail,
+        },
+    }
 }
 
 /// Loads the next page of comments with the cursor from `ReelInfo.comments_cursor` or a
@@ -139,6 +148,19 @@ pub async fn fetch_more_comments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_reel_error_carries_no_trace() {
+        let trace = || "page: HTTP 200".to_string();
+        assert_eq!(
+            user_error(ReelError::NotFound, trace()),
+            ReelError::NotFound
+        );
+        assert!(matches!(
+            user_error(ReelError::ParseFailed, trace()),
+            ReelError::Diagnosed { .. }
+        ));
+    }
 
     #[test]
     fn parses_reel_url() {
