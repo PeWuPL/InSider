@@ -331,12 +331,12 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn live_more_comments() {
-        let first = crate::fetch_reel("https://www.instagram.com/p/DBJj88yP90V/".into())
+        let first = crate::fetch_reel("https://www.instagram.com/reel/DhGBGtfwfwv/".into())
             .await
             .unwrap();
         let (media_id, cursor) = (first.media_id.unwrap(), first.comments_cursor.unwrap());
         let more = crate::fetch_more_comments(
-            "https://www.instagram.com/p/DBJj88yP90V/".into(),
+            "https://www.instagram.com/reel/DhGBGtfwfwv/".into(),
             media_id,
             cursor,
         )
