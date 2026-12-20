@@ -31,9 +31,19 @@ impl Extractor for PageExtractor {
         DESKTOP_UA
     }
     fn parse(&self, body: &str, shortcode: &str) -> Result<ReelInfo, ReelError> {
-        parse_page(body, shortcode).map_err(|_| ReelError::ParseFailed)
+        parse_page(body, shortcode).map_err(|_| {
+            if body.contains(ERROR_ROUTE) {
+                ReelError::NotFound
+            } else {
+                ReelError::ParseFailed
+            }
+        })
     }
 }
+
+/// Instagram answers HTTP 200 for a post it will not show (removed, wrong code, or a
+/// redirect to the author's profile) and renders its error page. This marks that page.
+const ERROR_ROUTE: &str = r#""canonicalRouteName":"comet.igweb.PolarisErrorRoute""#;
 
 pub(crate) const DESKTOP_UA: &str =
     "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -141,14 +151,16 @@ pub(crate) async fn run_chain<F: Fetcher>(
 
 /// Like [`run_chain`], but on failure also returns a one-line summary of what each
 /// extractor saw (HTTP status, redirect target, error), for diagnosing device-specific
-/// failures such as login walls.
+/// failures such as login walls. The summary is `None` when Instagram showed its error
+/// page: that is a definitive `NotFound`, whatever the fallbacks saw.
 pub(crate) async fn run_chain_traced<F: Fetcher>(
     extractors: &[Box<dyn Extractor>],
     fetcher: &F,
     shortcode: &str,
-) -> Result<ReelInfo, (ReelError, String)> {
+) -> Result<ReelInfo, (ReelError, Option<String>)> {
     let mut best: Option<ReelError> = None;
     let mut trace: Vec<String> = Vec::new();
+    let mut unavailable = false;
     for ex in extractors {
         tracing::debug!(extractor = ex.name(), "trying extractor");
         let mut seen = String::new();
@@ -167,7 +179,11 @@ pub(crate) async fn run_chain_traced<F: Fetcher>(
                 seen = format!("HTTP {}", resp.status);
                 match status_error(resp.status) {
                     Some(e) => Err(e),
-                    None => ex.parse(&resp.body, shortcode),
+                    // `parse` says `NotFound` only for the error page; a 404 status
+                    // is handled above and stays an ordinary, traced failure.
+                    None => ex
+                        .parse(&resp.body, shortcode)
+                        .inspect_err(|e| unavailable |= *e == ReelError::NotFound),
                 }
             }
             Err(e) => Err(e),
@@ -194,7 +210,13 @@ pub(crate) async fn run_chain_traced<F: Fetcher>(
             }
         }
     }
-    Err((best.unwrap_or(ReelError::ParseFailed), trace.join("; ")))
+    if unavailable {
+        return Err((ReelError::NotFound, None));
+    }
+    Err((
+        best.unwrap_or(ReelError::ParseFailed),
+        Some(trace.join("; ")),
+    ))
 }
 
 /// Drops the query string and fragment (may carry tokens) from a URL for display.
@@ -479,6 +501,7 @@ mod tests {
         let f = fake(Ok((403, "")), Ok((200, "junk")));
         let (err, trace) = run_chain_traced(&chain(), &f, "C").await.unwrap_err();
         assert_eq!(err, ReelError::LoginRequired);
+        let trace = trace.unwrap();
         assert!(trace.contains("HTTP 403"), "{trace}");
         assert!(trace.contains("HTTP 200"), "{trace}");
         assert_eq!(trace.matches("; ").count(), 1, "{trace}");
@@ -552,6 +575,38 @@ mod tests {
             let f = fake(a, b);
             assert_eq!(run_chain(&chain(), &f, "C").await.unwrap_err(), want);
         }
+    }
+
+    #[test]
+    fn error_page_means_not_available() {
+        let parse = |body: &str| PageExtractor.parse(body, "C").unwrap_err();
+        let page = r#"{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}"#;
+        assert_eq!(parse(page), ReelError::NotFound);
+        let post = r#"{"canonicalRouteName":"comet.igweb.PolarisLoggedOutDesktopWWWPostRoute"}"#;
+        assert_eq!(parse(post), ReelError::ParseFailed);
+    }
+
+    #[tokio::test]
+    async fn only_the_error_page_is_a_definitive_not_found() {
+        let error_page = r#"{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}"#;
+        let answer = |page, other: (u16, &'static str)| {
+            Fake(HashMap::from([
+                (PageExtractor.user_agent(), Ok(page)),
+                (EmbedExtractor.user_agent(), Ok(other)),
+                (OgExtractor.user_agent(), Ok(other)),
+            ]))
+        };
+        // A fallback asking to log in does not override the error page.
+        let f = answer((200, error_page), (401, ""));
+        let got = run_chain_traced(&default_chain(), &f, "C").await;
+        assert_eq!(got.unwrap_err(), (ReelError::NotFound, None));
+        // A fallback's 404 alone keeps the trace.
+        let f = answer((200, "junk"), (404, ""));
+        let (e, trace) = run_chain_traced(&default_chain(), &f, "C")
+            .await
+            .unwrap_err();
+        assert_eq!(e, ReelError::NotFound);
+        assert!(trace.is_some());
     }
 
     #[tokio::test]

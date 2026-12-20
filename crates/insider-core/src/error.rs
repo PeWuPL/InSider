@@ -4,7 +4,7 @@
 pub enum ReelError {
     #[error("not a valid Instagram reel URL")]
     InvalidUrl,
-    #[error("reel not found (deleted or wrong link)")]
+    #[error("reel is not available (removed, restricted or wrong link)")]
     NotFound,
     #[error("reel is private or requires login")]
     LoginRequired,

@@ -12,7 +12,7 @@ Private or login-gated reels must fail with a clear error; the app does not bypa
 **Legal:** automated access likely violates Instagram's Terms of Use. Personal use only; do not redistribute media.
 
 ## Chain and error mapping
-`fetch_reel` (async, exported to Kotlin as `suspend`) normalizes the link, then runs `extract::chain::run_chain` over `[EmbedExtractor, OgExtractor]`. Each `Extractor` supplies its URL, User-Agent and a pure `parse(body, shortcode)`; the first success wins.
+`fetch_reel` (async, exported to Kotlin as `suspend`) normalizes the link, then runs `extract::chain::run_chain_traced` over `[PageExtractor, EmbedExtractor, OgExtractor]`. Each `Extractor` supplies its URL, User-Agent and a pure `parse(body, shortcode)`; the first success wins.
 
 | HTTP status | Error |
 |---|---|
@@ -22,6 +22,8 @@ Private or login-gated reels must fail with a clear error; the app does not bypa
 | 401, 403 | `LoginRequired` |
 | 429 | `RateLimited` |
 | other / transport failure | `Network { message }` |
+
+A removed, restricted or mistyped post answers HTTP 200 with Instagram's error page (`canonicalRouteName` `comet.igweb.PolarisErrorRoute`), sometimes after a redirect to the author's profile; the page extractor maps it to `NotFound` (seen live 2026-12-20). Unless a fallback still extracts the reel, `fetch_reel` then returns `NotFound` as is, without the per-extractor trace and whatever the fallbacks reported. A 404 status alone keeps the trace.
 
 When every extractor fails, the most specific error is returned: `LoginRequired` > `RateLimited` > `NotFound` > `Network` > `ParseFailed`. The chain is tested offline with a fake `Fetcher`; one `#[ignore]`d test hits the network (`cargo test -- --ignored`).
 

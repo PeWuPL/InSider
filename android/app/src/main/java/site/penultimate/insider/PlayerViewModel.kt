@@ -32,7 +32,7 @@ sealed interface UiState {
  */
 internal fun messageFor(t: Throwable): String = when (t) {
     is ReelException.InvalidUrl -> "That is not a valid Instagram reel link."
-    is ReelException.NotFound -> "Reel not found (deleted or wrong link)."
+    is ReelException.NotFound -> "This reel is not available. It may have been removed or restricted, or the link is wrong."
     is ReelException.LoginRequired -> "This reel is private or requires login."
     is ReelException.RateLimited -> "Instagram is rate limiting requests, try again later."
     is ReelException.Network -> "Network error: ${t.detail}"
