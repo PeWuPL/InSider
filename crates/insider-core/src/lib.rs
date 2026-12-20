@@ -120,13 +120,13 @@ pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
     Ok(info)
 }
 
-/// The error `fetch_reel` reports when every extractor failed. An unavailable post is a
-/// plain answer for the user; other failures keep the per-extractor trace for diagnosis.
-fn user_error(e: ReelError, detail: String) -> ReelError {
-    match e {
-        ReelError::NotFound => ReelError::NotFound,
-        other => ReelError::Diagnosed {
-            reason: other.to_string(),
+/// The error `fetch_reel` reports when every extractor failed. A definitive answer comes
+/// without a trace and is shown as is; other failures keep it for diagnosis.
+fn user_error(e: ReelError, detail: Option<String>) -> ReelError {
+    match detail {
+        None => e,
+        Some(detail) => ReelError::Diagnosed {
+            reason: e.to_string(),
             detail,
         },
     }
@@ -150,14 +150,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unavailable_reel_error_carries_no_trace() {
-        let trace = || "page: HTTP 200".to_string();
-        assert_eq!(
-            user_error(ReelError::NotFound, trace()),
-            ReelError::NotFound
-        );
+    fn only_traced_errors_are_diagnosed() {
+        assert_eq!(user_error(ReelError::NotFound, None), ReelError::NotFound);
         assert!(matches!(
-            user_error(ReelError::ParseFailed, trace()),
+            user_error(ReelError::NotFound, Some("embed: HTTP 404".into())),
             ReelError::Diagnosed { .. }
         ));
     }
