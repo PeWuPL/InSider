@@ -121,31 +121,20 @@ pub(crate) async fn fetch_page<F: Fetcher>(
 }
 
 /// A 200 answer that carries an error instead of data: login walls and throttling.
-/// Only known Instagram messages count; anything else stays a parse failure so a
-/// changed query is not mistaken for a login wall or a rate limit.
+/// Only Instagram's own codes count (`require_login`, `login_required`, the "Please
+/// wait a few minutes" notice); anything else stays a parse failure so a changed
+/// query is not mistaken for a login wall or a rate limit.
 fn error_body(doc: &Value) -> Option<ReelError> {
-    let text = [
-        doc.get("error"),
-        doc.get("errorSummary"),
-        doc.get("message"),
-        doc.pointer("/errors/0/message"),
-        doc.pointer("/errors/0/summary"),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
-    .collect::<Vec<_>>()
-    .join(" ")
-    .to_lowercase();
+    let field = |k: &str| doc.get(k).and_then(Value::as_str).unwrap_or("");
+    let codes = [field("message"), field("error_type"), field("error")];
     if doc.get("require_login").and_then(Value::as_bool) == Some(true)
-        || text.contains("login_required")
-        || text.contains("log in")
-        || text.contains("login required")
+        || codes.contains(&"login_required")
     {
         Some(ReelError::LoginRequired)
-    } else if text.contains("please wait a few minutes")
-        || text.contains("rate limit")
-        || text.contains("too many")
+    } else if codes.contains(&"rate_limit_error")
+        || codes
+            .iter()
+            .any(|c| c.starts_with("Please wait a few minutes"))
     {
         Some(ReelError::RateLimited)
     } else {
@@ -207,6 +196,12 @@ mod tests {
     fn unrelated_words_are_not_mistaken_for_errors() {
         assert_eq!(
             parse_response("{\"message\":\"Could not generate a moderate separate await\"}")
+                .unwrap_err(),
+            ReelError::ParseFailed
+        );
+        // Free text inside a generic error is not a login or rate-limit signal.
+        assert_eq!(
+            parse_response("{\"errors\":[{\"message\":\"Too many arguments, please log in\"}]}")
                 .unwrap_err(),
             ReelError::ParseFailed
         );
