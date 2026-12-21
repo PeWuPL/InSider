@@ -45,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -57,12 +59,18 @@ import androidx.media3.ui.compose.ContentFrame
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import uniffi.insider_core.Collection
 import uniffi.insider_core.ReelInfo
+import uniffi.insider_core.SavedReel
 import uniffi.insider_core.normalizeUrl
 
 @Composable
-fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
+fun PlayerScreen(vm: PlayerViewModel = viewModel(), lib: LibraryViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val saved by lib.saved.collectAsStateWithLifecycle()
+    val collections by lib.collections.collectAsStateWithLifecycle()
+    val filter by lib.filter.collectAsStateWithLifecycle()
+    val libMessage by lib.message.collectAsStateWithLifecycle()
     val warning by vm.warning.collectAsStateWithLifecycle()
     val link by vm.link.collectAsStateWithLifecycle()
 
@@ -72,7 +80,11 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     when (val s = state) {
         is UiState.Ready -> {
             BackHandler { vm.close() }
-            ReelScreen(s.reel, link, vm.reelPlayer.player, warning, onClose = vm::close)
+            ReelScreen(s.reel, link, vm.reelPlayer.player, warning, lib, onClose = vm::close)
+        }
+        UiState.Opening -> {
+            BackHandler { vm.close() }
+            OpeningScreen()
         }
         else -> HomeScreen(
             link = link,
@@ -80,7 +92,26 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
             onPaste = { vm.setLink(it.trim()) },
             state = s,
             onGo = { vm.open(link) },
+            saved = saved,
+            collections = collections,
+            filter = filter,
+            message = libMessage,
+            onDismissMessage = lib::dismissMessage,
+            onFilter = lib::setFilter,
+            onOpenSaved = { vm.open(it.url) },
+            onRename = lib::renameCollection,
+            onDeleteCollection = lib::deleteCollection,
+            onRemoveFromCollection = lib::removeFromCollection,
+            onUnsave = lib::unsave,
         )
+    }
+}
+
+/** Shown while a link from another app is resolved: black, with a throbber (no home screen flash). */
+@Composable
+private fun OpeningScreen() {
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = Color.White)
     }
 }
 
@@ -91,17 +122,76 @@ private fun HomeScreen(
     onPaste: (String) -> Unit,
     state: UiState,
     onGo: () -> Unit,
+    saved: List<SavedReel>,
+    collections: List<Collection>,
+    filter: Long?,
+    message: String?,
+    onDismissMessage: () -> Unit,
+    onFilter: (Long?) -> Unit,
+    onOpenSaved: (SavedReel) -> Unit,
+    onRename: (Long, String) -> Unit,
+    onDeleteCollection: (Long) -> Unit,
+    onRemoveFromCollection: (String, Long) -> Unit,
+    onUnsave: (String) -> Unit,
 ) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val loading = state == UiState.Loading
     fun go() { if (link.isNotBlank() && !loading) onGo() }
 
-    Column(
-        Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(24.dp),
+    val hasLibrary = saved.isNotEmpty() || collections.isNotEmpty()
+    LazyColumn(
+        Modifier.fillMaxSize().systemBarsPadding().imePadding(),
+        contentPadding = PaddingValues(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = if (hasLibrary) Arrangement.Top else Arrangement.Center,
     ) {
+        item { Header(link, onLinkChange, onPaste, state, onGo, loading, ::go, clipboard, scope) }
+        message?.let {
+            item {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable(onClick = onDismissMessage))
+            }
+        }
+        if (hasLibrary) {
+            item {
+                Spacer(Modifier.height(24.dp))
+                Text("Saved", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                CollectionChips(collections, filter, onFilter, onRename, onDeleteCollection)
+            }
+            if (saved.isEmpty()) {
+                item {
+                    Text(
+                        if (filter == null) "No saved reels yet." else "No reels in this collection.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
+            }
+            items(saved, key = { it.shortcode }) { r ->
+                SavedRow(
+                    r, collections.firstOrNull { it.id == filter },
+                    onOpen = { onOpenSaved(r) },
+                    onRemoveFromCollection = { filter?.let { onRemoveFromCollection(r.shortcode, it) } },
+                    onUnsave = { onUnsave(r.shortcode) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(
+    link: String,
+    onLinkChange: (String) -> Unit,
+    onPaste: (String) -> Unit,
+    state: UiState,
+    onGo: () -> Unit,
+    loading: Boolean,
+    go: () -> Unit,
+    clipboard: androidx.compose.ui.platform.Clipboard,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Logo(Modifier.size(96.dp))
         Spacer(Modifier.height(16.dp))
         Text("InSider", style = MaterialTheme.typography.displaySmall)
@@ -173,15 +263,22 @@ private fun Logo(modifier: Modifier = Modifier) {
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @Composable
-private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: String?, onClose: () -> Unit) {
+private fun ReelScreen(
+    reel: ReelInfo, link: String, player: Player, warning: String?, lib: LibraryViewModel, onClose: () -> Unit,
+) {
     var playing by remember { mutableStateOf(player.isPlaying) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     var liked by rememberSaveable { mutableStateOf(false) }
     var showVolume by remember { mutableStateOf(false) }
+    var showSave by remember { mutableStateOf(false) }
+    var showComments by remember { mutableStateOf(false) }
+    var showMusic by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(player.volume) }
     val context = LocalContext.current
+    val savedCodes by lib.savedCodes.collectAsStateWithLifecycle()
+    val isSaved = reel.shortcode in savedCodes
 
     // The reel background is always black: keep status/nav bar icons light, restore afterwards.
     val view = LocalView.current
@@ -227,7 +324,7 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
         Box(
             Modifier.fillMaxSize().clickable(
                 interactionSource = remember { MutableInteractionSource() }, indication = null,
-            ) { if (player.isPlaying) player.pause() else player.play() },
+            ) { togglePlayback(player) },
         )
         if (!playing) {
             Icon(
@@ -256,6 +353,14 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
                     tint = if (liked) Color(0xFFFF3B5C) else Color.White,
                 )
             }
+            if (reel.comments.isNotEmpty() || (reel.commentsCursor != null && reel.mediaId != null)) {
+                ActionButton(onClick = { showComments = true }, label = "Comments") {
+                    Icon(CommentIcon, null, tint = Color.White)
+                }
+            }
+            ActionButton(onClick = { showSave = true }, label = "Save") {
+                Icon(if (isSaved) BookmarkIcon else BookmarkBorderIcon, null, tint = Color.White)
+            }
             ActionButton(onClick = {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -283,25 +388,42 @@ private fun ReelScreen(reel: ReelInfo, link: String, player: Player, warning: St
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth().navigationBarsPadding()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
-                .padding(start = 16.dp, end = 72.dp, top = 32.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 32.dp, bottom = 8.dp),
         ) {
-            warning?.let { Text(it, color = MaterialTheme.colorScheme.errorContainer) }
-            reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White) }
-            reel.caption?.let {
-                Text(it, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            warning?.let {
+                Text(it, color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.padding(end = 64.dp))
+            }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    reel.author?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = Color.White) }
+                    reel.caption?.let {
+                        Text(it, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                // Lower right, beside the title: what song this is.
+                reel.music?.let {
+                    ActionButton(onClick = { showMusic = true }, label = "Music: ${it.title}") {
+                        Icon(MusicIcon, null, tint = Color.White)
+                    }
+                }
             }
             Text(
                 "${formatTime(positionMs)} / ${formatTime(durationMs)}",
                 color = Color.White, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(end = 64.dp),
             )
             Slider(
                 value = positionMs.toFloat(),
                 onValueChange = { dragging = true; positionMs = it.toLong() },
                 onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
                 valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                modifier = Modifier.fillMaxWidth(),
+                // Keep clear of the action column on the right.
+                modifier = Modifier.fillMaxWidth().padding(end = 64.dp),
             )
         }
+        reel.music?.let { if (showMusic) MusicSheet(it, onDismiss = { showMusic = false }) }
+        if (showComments) CommentsSheet(reel, onDismiss = { showComments = false })
+        if (showSave) SaveSheet(reel, lib, onDismiss = { showSave = false })
     }
 }
 
@@ -340,6 +462,15 @@ private val MuteIcon: ImageVector = ImageVector.Builder(
         lineToRelative(2.3f, -2.3f); close()
     }
 }.build()
+
+/** Tap action: pause when playing; resume when paused; restart from the beginning when finished. */
+internal fun togglePlayback(player: Player) {
+    when {
+        player.isPlaying -> player.pause()
+        player.playbackState == Player.STATE_ENDED -> { player.seekToDefaultPosition(); player.play() }
+        else -> player.play()
+    }
+}
 
 internal fun formatTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)

@@ -4,7 +4,7 @@
 pub enum ReelError {
     #[error("not a valid Instagram reel URL")]
     InvalidUrl,
-    #[error("reel not found (deleted or wrong link)")]
+    #[error("reel is not available (removed, restricted or wrong link)")]
     NotFound,
     #[error("reel is private or requires login")]
     LoginRequired,
@@ -37,4 +37,17 @@ impl ReelError {
             Self::InvalidUrl => 0,
         }
     }
+}
+
+/// Errors of the local database (saved reels and collections).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum StoreError {
+    #[error("the name must not be empty")]
+    EmptyName,
+    #[error("a collection with that name already exists")]
+    DuplicateName,
+    #[error("reel or collection not found")]
+    NotFound,
+    #[error("database error: {detail}")]
+    Db { detail: String },
 }

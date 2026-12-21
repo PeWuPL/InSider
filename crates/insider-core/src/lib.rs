@@ -5,8 +5,10 @@ uniffi::setup_scaffolding!();
 
 mod error;
 mod extract;
+mod store;
 
-pub use error::ReelError;
+pub use error::{ReelError, StoreError};
+pub use store::{Collection, SavedReel, Store};
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ReelInfo {
@@ -17,6 +19,44 @@ pub struct ReelInfo {
     pub author: Option<String>,
     /// Duration advertised by the page, in milliseconds (checked against the file).
     pub duration_ms: Option<u64>,
+    /// Total comment count reported by the page (may exceed `comments.len()`).
+    pub comment_count: Option<u64>,
+    /// Comments the logged-out page embeds (a first batch only); empty when none.
+    pub comments: Vec<Comment>,
+    /// The audio track (licensed song or original sound), when the page names one.
+    pub music: Option<Music>,
+    /// Instagram's id of the post, needed to load more comments.
+    pub media_id: Option<String>,
+    /// Cursor of the next comment page (`fetch_more_comments`); None when the list is complete.
+    pub comments_cursor: Option<String>,
+}
+
+/// One page of comments and where the next one starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct CommentPage {
+    pub comments: Vec<Comment>,
+    pub next_cursor: Option<String>,
+}
+
+/// The sound of a reel. Metadata only: the audio itself is part of the video.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Music {
+    pub title: String,
+    pub artist: Option<String>,
+    /// True for "Original audio" made by the author; there is no song to look up.
+    pub is_original: bool,
+}
+
+/// A top-level comment on a reel. Never stored or exported (see docs/FEATURES.md).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Comment {
+    /// Instagram's comment id, used to drop duplicates when pages overlap.
+    pub id: Option<String>,
+    pub author: Option<String>,
+    pub text: String,
+    pub like_count: u64,
+    /// Unix time in seconds.
+    pub created_at: Option<u64>,
 }
 
 /// Extracts the shortcode from `https://www.instagram.com/reel/<code>/...`.
@@ -73,19 +113,50 @@ pub async fn fetch_reel(url: String) -> Result<ReelInfo, ReelError> {
     let info =
         extract::chain::run_chain_traced(&extract::chain::default_chain(), &fetcher, &shortcode)
             .await
-            .map_err(|(e, detail)| ReelError::Diagnosed {
-                reason: e.to_string(),
-                detail,
-            })?;
+            .map_err(|(e, detail)| user_error(e, detail))?;
     if let Some(advertised) = info.duration_ms {
         extract::verify::verify_duration(&fetcher, &info.video_url, advertised).await?;
     }
     Ok(info)
 }
 
+/// The error `fetch_reel` reports when every extractor failed. A definitive answer comes
+/// without a trace and is shown as is; other failures keep it for diagnosis.
+fn user_error(e: ReelError, detail: Option<String>) -> ReelError {
+    match detail {
+        None => e,
+        Some(detail) => ReelError::Diagnosed {
+            reason: e.to_string(),
+            detail,
+        },
+    }
+}
+
+/// Loads the next page of comments with the cursor from `ReelInfo.comments_cursor` or a
+/// previous `CommentPage` (see docs/EXTRACTION.md). `media_id` is `ReelInfo.media_id`.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn fetch_more_comments(
+    url: String,
+    media_id: String,
+    after: String,
+) -> Result<CommentPage, ReelError> {
+    let shortcode = parse_shortcode(&normalize_url(url)?)?;
+    let fetcher = extract::chain::ReqwestFetcher::new()?;
+    extract::comments::fetch_page(&fetcher, &shortcode, &media_id, &after).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_traced_errors_are_diagnosed() {
+        assert_eq!(user_error(ReelError::NotFound, None), ReelError::NotFound);
+        assert!(matches!(
+            user_error(ReelError::NotFound, Some("embed: HTTP 404".into())),
+            ReelError::Diagnosed { .. }
+        ));
+    }
 
     #[test]
     fn parses_reel_url() {

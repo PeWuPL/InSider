@@ -31,11 +31,22 @@ impl Extractor for PageExtractor {
         DESKTOP_UA
     }
     fn parse(&self, body: &str, shortcode: &str) -> Result<ReelInfo, ReelError> {
-        parse_page(body, shortcode).map_err(|_| ReelError::ParseFailed)
+        parse_page(body, shortcode).map_err(|_| {
+            if body.contains(ERROR_ROUTE) {
+                ReelError::NotFound
+            } else {
+                ReelError::ParseFailed
+            }
+        })
     }
 }
 
-const DESKTOP_UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+/// Instagram answers HTTP 200 for a post it will not show (removed, wrong code, or a
+/// redirect to the author's profile) and renders its error page. This marks that page.
+const ERROR_ROUTE: &str = r#""canonicalRouteName":"comet.igweb.PolarisErrorRoute""#;
+
+pub(crate) const DESKTOP_UA: &str =
+    "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
 impl Extractor for EmbedExtractor {
     fn name(&self) -> &'static str {
@@ -87,6 +98,20 @@ pub(crate) struct HttpResponse {
 /// Fetch abstraction so the chain can be tested with fake responses.
 pub(crate) trait Fetcher {
     async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError>;
+
+    /// POST of a urlencoded form with extra headers (comment pagination).
+    async fn post_form(
+        &self,
+        url: &str,
+        user_agent: &str,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> Result<HttpResponse, ReelError>;
+
+    /// Value of a cookie this fetcher holds for instagram.com (none by default).
+    fn cookie(&self, _name: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Maps a non-success HTTP status to an error.
@@ -126,14 +151,16 @@ pub(crate) async fn run_chain<F: Fetcher>(
 
 /// Like [`run_chain`], but on failure also returns a one-line summary of what each
 /// extractor saw (HTTP status, redirect target, error), for diagnosing device-specific
-/// failures such as login walls.
+/// failures such as login walls. The summary is `None` when Instagram showed its error
+/// page: that is a definitive `NotFound`, whatever the fallbacks saw.
 pub(crate) async fn run_chain_traced<F: Fetcher>(
     extractors: &[Box<dyn Extractor>],
     fetcher: &F,
     shortcode: &str,
-) -> Result<ReelInfo, (ReelError, String)> {
+) -> Result<ReelInfo, (ReelError, Option<String>)> {
     let mut best: Option<ReelError> = None;
     let mut trace: Vec<String> = Vec::new();
+    let mut unavailable = false;
     for ex in extractors {
         tracing::debug!(extractor = ex.name(), "trying extractor");
         let mut seen = String::new();
@@ -152,7 +179,11 @@ pub(crate) async fn run_chain_traced<F: Fetcher>(
                 seen = format!("HTTP {}", resp.status);
                 match status_error(resp.status) {
                     Some(e) => Err(e),
-                    None => ex.parse(&resp.body, shortcode),
+                    // `parse` says `NotFound` only for the error page; a 404 status
+                    // is handled above and stays an ordinary, traced failure.
+                    None => ex
+                        .parse(&resp.body, shortcode)
+                        .inspect_err(|e| unavailable |= *e == ReelError::NotFound),
                 }
             }
             Err(e) => Err(e),
@@ -179,7 +210,13 @@ pub(crate) async fn run_chain_traced<F: Fetcher>(
             }
         }
     }
-    Err((best.unwrap_or(ReelError::ParseFailed), trace.join("; ")))
+    if unavailable {
+        return Err((ReelError::NotFound, None));
+    }
+    Err((
+        best.unwrap_or(ReelError::ParseFailed),
+        Some(trace.join("; ")),
+    ))
 }
 
 /// Drops the query string and fragment (may carry tokens) from a URL for display.
@@ -189,6 +226,7 @@ fn strip_query(url: &str) -> &str {
 
 pub(crate) struct ReqwestFetcher {
     client: reqwest::Client,
+    jar: std::sync::Arc<reqwest::cookie::Jar>,
 }
 
 impl ReqwestFetcher {
@@ -207,6 +245,7 @@ impl ReqwestFetcher {
         .with_no_client_auth();
         // Offer h2 like a browser: Instagram answers HTTP/1.1-only clients differently (429 + login redirect on some networks).
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .connect_timeout(Duration::from_secs(10))
@@ -214,12 +253,12 @@ impl ReqwestFetcher {
             .redirect(reqwest::redirect::Policy::limited(5))
             .gzip(true)
             // Keep the anonymous cookies (csrftoken) Instagram sets on a first visit.
-            .cookie_store(true)
+            .cookie_provider(jar.clone())
             .build()
             .map_err(|e| ReelError::Network {
                 detail: e.to_string(),
             })?;
-        Ok(Self { client })
+        Ok(Self { client, jar })
     }
 }
 
@@ -266,6 +305,64 @@ impl super::verify::RangeFetcher for ReqwestFetcher {
 }
 
 impl Fetcher for ReqwestFetcher {
+    fn cookie(&self, name: &str) -> Option<String> {
+        use reqwest::cookie::CookieStore;
+        let url = reqwest::Url::parse("https://www.instagram.com/").ok()?;
+        let header = self.jar.cookies(&url)?;
+        header.to_str().ok()?.split("; ").find_map(|kv| {
+            kv.split_once('=')
+                .filter(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        })
+    }
+
+    async fn post_form(
+        &self,
+        url: &str,
+        user_agent: &str,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> Result<HttpResponse, ReelError> {
+        let net = |e: reqwest::Error| ReelError::Network {
+            detail: e.to_string(),
+        };
+        let mut req = self
+            .client
+            .post(url)
+            .header(reqwest::header::USER_AGENT, user_agent)
+            .header(reqwest::header::ACCEPT, "*/*")
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.5")
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .header("Sec-Fetch-Dest", "empty")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Site", "same-origin");
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let resp = req.body(body).send().await.map_err(net)?;
+        let status = resp.status().as_u16();
+        let final_url = resp.url().to_string();
+        let body = if status_error(status).is_some() {
+            String::new()
+        } else {
+            resp.text().await.map_err(net)?
+        };
+        tracing::debug!(
+            status,
+            %final_url,
+            body_len = body.len(),
+            "POST finished"
+        );
+        Ok(HttpResponse {
+            status,
+            final_url,
+            body,
+        })
+    }
+
     async fn get(&self, url: &str, user_agent: &str) -> Result<HttpResponse, ReelError> {
         let net = |e: reqwest::Error| ReelError::Network {
             detail: e.to_string(),
@@ -314,6 +411,15 @@ mod tests {
     struct Fake(HashMap<&'static str, Result<(u16, &'static str), ReelError>>);
 
     impl Fetcher for Fake {
+        async fn post_form(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[(&str, &str)],
+            _: String,
+        ) -> Result<HttpResponse, ReelError> {
+            unreachable!("not used in these tests")
+        }
         async fn get(&self, _url: &str, ua: &str) -> Result<HttpResponse, ReelError> {
             match self.0.get(ua).expect("unexpected ua") {
                 Ok((status, body)) => Ok(HttpResponse {
@@ -349,6 +455,11 @@ mod tests {
                     caption: None,
                     author: None,
                     duration_ms: None,
+                    comment_count: None,
+                    comments: vec![],
+                    music: None,
+                    media_id: None,
+                    comments_cursor: None,
                 })
             } else {
                 Err(ReelError::ParseFailed)
@@ -390,6 +501,7 @@ mod tests {
         let f = fake(Ok((403, "")), Ok((200, "junk")));
         let (err, trace) = run_chain_traced(&chain(), &f, "C").await.unwrap_err();
         assert_eq!(err, ReelError::LoginRequired);
+        let trace = trace.unwrap();
         assert!(trace.contains("HTTP 403"), "{trace}");
         assert!(trace.contains("HTTP 200"), "{trace}");
         assert_eq!(trace.matches("; ").count(), 1, "{trace}");
@@ -399,6 +511,15 @@ mod tests {
     async fn rate_limit_with_login_redirect_is_rate_limited() {
         struct R;
         impl Fetcher for R {
+            async fn post_form(
+                &self,
+                _: &str,
+                _: &str,
+                _: &[(&str, &str)],
+                _: String,
+            ) -> Result<HttpResponse, ReelError> {
+                unreachable!("not used in these tests")
+            }
             async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
                 Ok(HttpResponse {
                     status: 429,
@@ -456,10 +577,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn error_page_means_not_available() {
+        let parse = |body: &str| PageExtractor.parse(body, "C").unwrap_err();
+        let page = r#"{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}"#;
+        assert_eq!(parse(page), ReelError::NotFound);
+        let post = r#"{"canonicalRouteName":"comet.igweb.PolarisLoggedOutDesktopWWWPostRoute"}"#;
+        assert_eq!(parse(post), ReelError::ParseFailed);
+    }
+
+    #[tokio::test]
+    async fn only_the_error_page_is_a_definitive_not_found() {
+        let error_page = r#"{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}"#;
+        let answer = |page, other: (u16, &'static str)| {
+            Fake(HashMap::from([
+                (PageExtractor.user_agent(), Ok(page)),
+                (EmbedExtractor.user_agent(), Ok(other)),
+                (OgExtractor.user_agent(), Ok(other)),
+            ]))
+        };
+        // A fallback asking to log in does not override the error page.
+        let f = answer((200, error_page), (401, ""));
+        let got = run_chain_traced(&default_chain(), &f, "C").await;
+        assert_eq!(got.unwrap_err(), (ReelError::NotFound, None));
+        // A fallback's 404 alone keeps the trace.
+        let f = answer((200, "junk"), (404, ""));
+        let (e, trace) = run_chain_traced(&default_chain(), &f, "C")
+            .await
+            .unwrap_err();
+        assert_eq!(e, ReelError::NotFound);
+        assert!(trace.is_some());
+    }
+
     #[tokio::test]
     async fn login_redirect_maps_to_login_required() {
         struct Redirect;
         impl Fetcher for Redirect {
+            async fn post_form(
+                &self,
+                _: &str,
+                _: &str,
+                _: &[(&str, &str)],
+                _: String,
+            ) -> Result<HttpResponse, ReelError> {
+                unreachable!("not used in these tests")
+            }
             async fn get(&self, _: &str, _: &str) -> Result<HttpResponse, ReelError> {
                 Ok(HttpResponse {
                     status: 200,
