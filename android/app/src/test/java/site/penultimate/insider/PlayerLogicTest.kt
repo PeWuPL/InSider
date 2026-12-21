@@ -67,6 +67,14 @@ class PlayerLogicTest {
         assertEquals("cursor", merged.commentsCursor)
     }
 
+    @Test fun pagingContinuesPastPagesWithoutTextComments() {
+        assertEquals("40", cursorAfter("20", "40", received = 0, added = 0))
+        assertEquals("40", cursorAfter("20", "40", received = 5, added = 2))
+        assertNull(cursorAfter("20", "40", received = 5, added = 0)) // all shown already
+        assertNull(cursorAfter("20", "20", received = 0, added = 0)) // cursor did not move
+        assertNull(cursorAfter("20", null, received = 5, added = 5))
+    }
+
     @Test fun formatsTime() {
         assertEquals("0:00", formatTime(-5))
         assertEquals("1:05", formatTime(65_400))
