@@ -74,6 +74,11 @@ fn find_media(v: &Value, shortcode: &str) -> Option<ReelInfo> {
                     .filter(|u| is_http(u));
                 return Some(ReelInfo {
                     shortcode: shortcode.to_string(),
+                    url: crate::link::Link::Instagram {
+                        code: shortcode.to_string(),
+                    }
+                    .canonical(),
+                    video_headers: Default::default(),
                     video_url: video_url.to_string(),
                     thumbnail_url: thumb.map(String::from),
                     caption: v

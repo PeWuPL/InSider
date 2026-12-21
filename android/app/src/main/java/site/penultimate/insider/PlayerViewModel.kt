@@ -31,12 +31,13 @@ sealed interface UiState {
  * `message` for variants without fields, so each variant is mapped here.
  */
 internal fun messageFor(t: Throwable): String = when (t) {
-    is ReelException.InvalidUrl -> "That is not a valid Instagram reel link."
+    is ReelException.InvalidUrl -> "That is not a valid Instagram or TikTok video link."
     is ReelException.NotFound -> "This reel is not available. It may have been removed or restricted, or the link is wrong."
     is ReelException.LoginRequired -> "This reel is private or requires login."
-    is ReelException.RateLimited -> "Instagram is rate limiting requests, try again later."
+    is ReelException.RateLimited -> "The site is rate limiting requests, try again later."
     is ReelException.Network -> "Network error: ${t.detail}"
-    is ReelException.ParseFailed -> "Could not extract the video from Instagram's response."
+    is ReelException.ParseFailed -> "Could not extract the video from the site's response."
+    is ReelException.Unsupported -> "Photo posts are not supported yet."
     is ReelException.Diagnosed -> "Could not load the reel: ${t.reason}.\nDetails: ${t.detail}"
     is ReelException.DurationMismatch ->
         "The video is ${t.actualMs} ms but ${t.advertisedMs} ms was advertised; " +
@@ -109,7 +110,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 val reel = withContext(Dispatchers.IO) { fetchReel(link) }
-                reelPlayer.play(reel.videoUrl, reel.durationMs?.toLong(), autoplay = foreground)
+                reelPlayer.play(reel.videoUrl, reel.videoHeaders, reel.durationMs?.toLong(), autoplay = foreground)
                 _state.value = UiState.Ready(reel)
             } catch (e: CancellationException) {
                 throw e

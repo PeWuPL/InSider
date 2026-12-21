@@ -5,7 +5,11 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlin.math.abs
 
 /** Allowed difference between the played and the advertised length. */
@@ -23,7 +27,7 @@ internal fun durationWarning(actualMs: Long, advertisedMs: Long): String? =
  * Logged-out streams may be cut short or carry a login prompt, so once the player is
  * ready its length is checked against the page's (Rust checks the file header too).
  */
-class ReelPlayer(context: Context, private val onWarning: (String) -> Unit) {
+class ReelPlayer(private val context: Context, private val onWarning: (String) -> Unit) {
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -52,10 +56,18 @@ class ReelPlayer(context: Context, private val onWarning: (String) -> Unit) {
 
     init { player.addListener(listener) }
 
-    /** Loads the video; starts playing only if [autoplay] (the app is on screen). */
-    fun play(videoUrl: String, advertisedDurationMs: Long?, autoplay: Boolean) {
+    /**
+     * Loads the video (an HTTPS or file URI), sending [headers] with the requests;
+     * starts playing only if [autoplay] (the app is on screen).
+     */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+    fun play(videoUrl: String, headers: Map<String, String>, advertisedDurationMs: Long?, autoplay: Boolean) {
         advertisedMs = advertisedDurationMs
-        player.setMediaItem(MediaItem.fromUri(videoUrl))
+        val http = DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers)
+        player.setMediaSource(
+            DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
+                .createMediaSource(MediaItem.fromUri(videoUrl)),
+        )
         player.prepare()
         player.playWhenReady = autoplay
     }

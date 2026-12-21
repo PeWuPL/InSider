@@ -39,7 +39,7 @@ const MIGRATIONS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SavedReel {
     pub shortcode: String,
-    /// Canonical link (`https://www.instagram.com/reel/<code>/`), never a CDN URL.
+    /// Canonical link of the post (Instagram or TikTok), never a CDN URL.
     pub url: String,
     pub author: Option<String>,
     pub caption: Option<String>,
@@ -155,7 +155,10 @@ impl Store {
     /// Saves (or refreshes) a reel. Stores the canonical link, never the expiring video URL.
     /// Existing collection memberships are kept.
     pub fn save_reel(&self, reel: ReelInfo) -> Result<(), StoreError> {
-        let url = format!("https://www.instagram.com/reel/{}/", reel.shortcode);
+        // Canonicalized again here, so only a post link can ever be stored.
+        let url = crate::normalize_url(reel.url).map_err(|e| StoreError::Db {
+            detail: e.to_string(),
+        })?;
         self.db().execute(
             "INSERT INTO reel (shortcode, url, author, caption, thumbnail_url, saved_at)
              VALUES (?1, ?2, ?3, ?4, ?5, strftime('%s','now'))
@@ -324,6 +327,8 @@ mod tests {
     fn reel(code: &str) -> ReelInfo {
         ReelInfo {
             shortcode: code.into(),
+            url: format!("https://www.instagram.com/reel/{code}/?igsh=x"),
+            video_headers: Default::default(),
             video_url: "https://cdn.example/v.mp4?sig=expiring".into(),
             thumbnail_url: Some("https://cdn.example/t.jpg".into()),
             caption: Some("cap".into()),
@@ -374,6 +379,26 @@ mod tests {
         assert_eq!(saved[0].url, "https://www.instagram.com/reel/A/");
         assert!(s.is_saved("A".into()).unwrap());
         assert!(!s.is_saved("B".into()).unwrap());
+    }
+
+    #[test]
+    fn tiktok_videos_are_saved_next_to_reels() {
+        let s = Store::in_memory();
+        let mut t = reel("tt:123");
+        t.url = "https://www.tiktok.com/@a/video/123?x=1".into();
+        s.save_reel(t).unwrap();
+        s.save_reel(reel("A")).unwrap();
+        let c = s.create_collection("Mix".into()).unwrap();
+        s.add_to_collection("tt:123".into(), c.id).unwrap();
+        s.add_to_collection("A".into(), c.id).unwrap();
+        let urls: Vec<_> = s
+            .list_saved(Some(c.id))
+            .unwrap()
+            .into_iter()
+            .map(|r| r.url)
+            .collect();
+        assert_eq!(urls.len(), 2);
+        assert!(urls.contains(&"https://www.tiktok.com/@a/video/123".to_string()));
     }
 
     #[test]

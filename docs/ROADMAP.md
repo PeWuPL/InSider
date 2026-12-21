@@ -12,4 +12,6 @@
 11. Comments: read a reel's public comments in the player (done; first batch embedded in the page only)
 12. Image slideshows with music (photo carousels with a song; spike first, then extractor and pager player)
 
+13. TikTok videos: playback, comments, saving (done; see FEATURES.md)
+
 Details for 5–8, 11 and 12: [FEATURES.md](FEATURES.md). Releases: [RELEASING.md](RELEASING.md).
