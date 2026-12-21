@@ -70,7 +70,7 @@ internal fun CommentsSheet(reel: ReelInfo, onDismiss: () -> Unit) {
         loading = true; error = null
         scope.launch {
             try {
-                val page = fetchMoreComments("https://www.instagram.com/p/${reel.shortcode}/", id, after)
+                val page = fetchMoreComments(reel.url, id, after)
                 val merged = mergeComments(comments, page.comments)
                 // A page that adds nothing new ends the list, so "Load more" cannot repeat.
                 cursor = if (merged.size == comments.size) null else page.nextCursor

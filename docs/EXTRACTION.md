@@ -49,3 +49,17 @@ Third sample, `/p/DgtcDprF1ep/` (reported to have music): the logged-out page se
 Live check: `cargo test -p insider-core live_page -- --ignored --nocapture`. Fixtures for the page extractor are hand-made with invented data in the real shape.
 
 **Anonymous cookies:** `fetch_reel` first GETs `https://www.instagram.com/` (cookie jar enabled) so Instagram sets its anonymous `csrftoken`, like a browser visit; some networks answer cookie-less clients with 429 + a login redirect. No login or session is used.
+
+## TikTok
+**Verified live (2026-12-21, logged out, one public video):**
+- `https://www.tiktok.com/@<user>/video/<id>` with the desktop Firefox User-Agent embeds `<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">`; the item is at `__DEFAULT_SCOPE__["webapp.video-detail"].itemInfo.itemStruct` (`desc`, `author.uniqueId`, `music{title,authorName,original}`, `stats.commentCount`, `video{playAddr,originCover,cover,codecType,bitrateInfo[]}`). The username in the path is not checked (`@_` works).
+- A missing video answers 200 with `statusCode` 10204. 10216 and 10222 are treated as private (**not seen live**).
+- `playAddr` answers 403 unless the request has the `tt_chain_token` cookie the page set **and** a `Referer` on tiktok.com. The User-Agent does not matter. So `ReelInfo.video_headers` carries both to the player.
+- `video.duration` is whole seconds (58 for a 58.567 s file), so the duration check is skipped.
+- Comments: `GET /api/comment/list/?aid=1988&aweme_id=<id>&count=20&cursor=<n>` answers without a signature or cookies (`comments[]{cid,text,digg_count,create_time,user.unique_id}`, `has_more`, `cursor`). The sample returned 7 of 12 (the count includes replies). **Pages after the first are not verified** (the sample has one). Replies are out of scope.
+
+**Not verified:** share links (`vm.`, `vt.`, `/t/`) with a real code; they are expected to redirect to the video page, and an unknown code ends on the home page (reported as not found).
+
+**Not supported:** photo slideshows (`/photo/`, `imagePost`), private videos, anything needing a login. If TikTok starts requiring signed requests or a captcha, extraction fails; the app does not work around it. Automated access likely violates TikTok's Terms of Service: personal use only.
+
+Live check: `cargo test -p insider-core live_tiktok -- --ignored --nocapture`.

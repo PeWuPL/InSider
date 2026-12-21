@@ -90,7 +90,7 @@ pub(crate) async fn fetch_page<F: Fetcher>(
     let lsd = lsd_token(&page.body).ok_or(ReelError::ParseFailed)?;
     // The cookie is what Instagram checks the header against; the page copy is a fallback.
     let csrf = f
-        .cookie("csrftoken")
+        .cookie("https://www.instagram.com/", "csrftoken")
         .or_else(|| csrf_token(&page.body))
         .unwrap_or_else(|| {
             tracing::warn!("no csrf token in the cookies or the start page; sending an empty one");

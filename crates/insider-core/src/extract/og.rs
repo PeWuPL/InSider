@@ -117,6 +117,11 @@ pub(crate) fn parse_og(html: &str, shortcode: &str) -> Result<ReelInfo, OgError>
 
     Ok(ReelInfo {
         shortcode: shortcode.to_owned(),
+        url: crate::link::Link::Instagram {
+            code: shortcode.to_string(),
+        }
+        .canonical(),
+        video_headers: Default::default(),
         video_url,
         thumbnail_url: meta(&doc, "og:image"),
         caption: d_caption.or(t_caption),

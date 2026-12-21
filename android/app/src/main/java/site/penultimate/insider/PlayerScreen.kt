@@ -62,7 +62,6 @@ import java.util.Locale
 import uniffi.insider_core.Collection
 import uniffi.insider_core.ReelInfo
 import uniffi.insider_core.SavedReel
-import uniffi.insider_core.normalizeUrl
 
 @Composable
 fun PlayerScreen(vm: PlayerViewModel = viewModel(), lib: LibraryViewModel = viewModel()) {
@@ -80,7 +79,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel(), lib: LibraryViewModel = view
     when (val s = state) {
         is UiState.Ready -> {
             BackHandler { vm.close() }
-            ReelScreen(s.reel, link, vm.reelPlayer.player, warning, lib, onClose = vm::close)
+            ReelScreen(s.reel, vm.reelPlayer.player, warning, lib, onClose = vm::close)
         }
         UiState.Opening -> {
             BackHandler { vm.close() }
@@ -196,7 +195,7 @@ private fun Header(
         Spacer(Modifier.height(16.dp))
         Text("InSider", style = MaterialTheme.typography.displaySmall)
         Text(
-            "Watch public Instagram reels without logging in.",
+            "Watch public Instagram reels and TikTok videos without logging in.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -205,7 +204,7 @@ private fun Header(
         OutlinedTextField(
             value = link,
             onValueChange = onLinkChange,
-            placeholder = { Text("Paste a reel link") },
+            placeholder = { Text("Paste a reel or TikTok link") },
             singleLine = true,
             shape = RoundedCornerShape(50),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
@@ -264,7 +263,7 @@ private fun Logo(modifier: Modifier = Modifier) {
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @Composable
 private fun ReelScreen(
-    reel: ReelInfo, link: String, player: Player, warning: String?, lib: LibraryViewModel, onClose: () -> Unit,
+    reel: ReelInfo, player: Player, warning: String?, lib: LibraryViewModel, onClose: () -> Unit,
 ) {
     var playing by remember { mutableStateOf(player.isPlaying) }
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -365,7 +364,7 @@ private fun ReelScreen(
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     // Share the canonical URL (tracking params stripped), not the pasted text.
-                    putExtra(Intent.EXTRA_TEXT, runCatching { normalizeUrl(link) }.getOrDefault(link.trim()))
+                    putExtra(Intent.EXTRA_TEXT, reel.url)
                 }
                 context.startActivity(Intent.createChooser(send, null))
             }, label = "Share") { Icon(Icons.Default.Share, null, tint = Color.White) }

@@ -7,9 +7,15 @@
 
 - Links from other apps (VIEW / share sheet) show a black screen with a throbber (`UiState.Opening`) while the reel loads, never the home screen. If loading fails, the home screen appears with the error.
 
+## TikTok (done)
+- Public videos play like reels: author, caption, sound, comments (with "Load more"), Save and collections, Share of the canonical link.
+- Links: `tiktok.com/@user/video/<id>` (also `m.`), and share links `vm.`/`vt.tiktok.com/<code>`, `tiktok.com/t/<code>`, which are resolved when loaded. The TikTok app, if installed, also claims these links.
+- Stored under the key `tt:<id>` in the same `reel` table, so collections mix both sites.
+- Photo slideshows and private videos are not supported. Details: [EXTRACTION.md](EXTRACTION.md).
+
 ## Link cleaning
 - `extract_reel_link(text)` finds the first reel link in free text (a shared message, the clipboard) and runs it through `normalize_url(input)`, the single entry point for every link (intent, share, clipboard, import). `fetch_reel` only receives its output.
-- It validates the host and shortcode and rebuilds `https://www.instagram.com/reel/<code>/`. The whole query string and fragment are dropped, so `si`, `igsh`, `igshid`, `utm_*` never reach the downloader and are never stored or exported.
+- It validates the host and shortcode and rebuilds `https://www.instagram.com/reel/<code>/` (TikTok links: see above). The whole query string and fragment are dropped, so `si`, `igsh`, `igshid`, `utm_*` never reach the downloader and are never stored or exported.
 
 ## Storage
 Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.

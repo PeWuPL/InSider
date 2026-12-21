@@ -2,18 +2,21 @@
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum ReelError {
-    #[error("not a valid Instagram reel URL")]
+    #[error("not a valid reel or video link")]
     InvalidUrl,
     #[error("reel is not available (removed, restricted or wrong link)")]
     NotFound,
     #[error("reel is private or requires login")]
     LoginRequired,
-    #[error("rate limited by Instagram, try again later")]
+    #[error("rate limited, try again later")]
     RateLimited,
     #[error("network error: {detail}")]
     Network { detail: String },
     #[error("could not extract media from the response")]
     ParseFailed,
+    /// A post that is not a video (a TikTok photo slideshow).
+    #[error("this kind of post is not supported yet")]
+    Unsupported,
     /// Every extractor failed; `detail` lists what each one saw (status, redirect, error).
     #[error("{reason} ({detail})")]
     Diagnosed { reason: String, detail: String },
@@ -33,6 +36,7 @@ impl ReelError {
             Self::Network { .. } => 2,
             Self::DurationMismatch { .. } => 1,
             Self::ParseFailed => 1,
+            Self::Unsupported => 1,
             Self::Diagnosed { .. } => 1,
             Self::InvalidUrl => 0,
         }
