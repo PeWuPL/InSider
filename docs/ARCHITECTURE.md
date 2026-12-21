@@ -8,7 +8,7 @@ Compose UI ─▶ Kotlin (UniFFI bindings, JNA) ─▶ libinsider_core.so (Rust)
      └─▶ Media3 ExoPlayer ◀── direct video URL
 ```
 
-- `crates/insider-core`: `fetch_reel(url) -> ReelInfo`, typed `ReelError`, extractors behind a trait with a fallback chain.
+- `crates/insider-core`: `fetch_reel(url) -> ReelInfo`, typed `ReelError`; Instagram extractors behind a trait with a fallback chain, TikTok in `extract/tiktok.rs`.
 - `crates/uniffi-bindgen`: generates Kotlin bindings from the built library.
 - `android/`: Gradle project (:app) — see ROADMAP.
 - `android/` UI: `PlayerViewModel` (load state, owns the player so it survives rotation) → `PlayerScreen` (link field, paste, loading/error, seek bar) → `ReelPlayer` (ExoPlayer + duration check).

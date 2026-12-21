@@ -34,19 +34,24 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (collection_id, shortcode)
     );
     CREATE INDEX collection_reel_by_reel ON collection_reel(shortcode);",
+    // 2: thumbnails kept on the device
+    "ALTER TABLE reel ADD COLUMN local_thumbnail TEXT;",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SavedReel {
     pub shortcode: String,
-    /// Canonical link (`https://www.instagram.com/reel/<code>/`), never a CDN URL.
+    /// Canonical link of the post (Instagram or TikTok), never a CDN URL.
     pub url: String,
     pub author: Option<String>,
     pub caption: Option<String>,
     pub thumbnail_url: Option<String>,
     /// Unix seconds.
     pub saved_at: i64,
+    /// The downloaded video, when there is one.
     pub local_path: Option<String>,
+    /// The thumbnail kept on the device, when there is one.
+    pub local_thumbnail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -91,6 +96,8 @@ fn clean_name(name: &str) -> Result<&str, StoreError> {
 }
 
 fn saved_reel(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedReel> {
+    // A restored backup brings back the database but not the downloaded files.
+    let existing = |p: Option<String>| p.filter(|p| Path::new(p).is_file());
     Ok(SavedReel {
         shortcode: row.get(0)?,
         url: row.get(1)?,
@@ -98,12 +105,22 @@ fn saved_reel(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedReel> {
         caption: row.get(3)?,
         thumbnail_url: row.get(4)?,
         saved_at: row.get(5)?,
-        local_path: row.get(6)?,
+        local_path: existing(row.get(6)?),
+        local_thumbnail: existing(row.get(7)?),
     })
 }
 
-const REEL_COLUMNS: &str =
-    "r.shortcode, r.url, r.author, r.caption, r.thumbnail_url, r.saved_at, r.local_path";
+const REEL_COLUMNS: &str = "r.shortcode, r.url, r.author, r.caption, r.thumbnail_url, r.saved_at, \
+     r.local_path, r.local_thumbnail";
+
+fn remove_file(path: Option<String>) {
+    let Some(path) = path else { return };
+    if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("could not delete a downloaded file: {e}");
+    }
+}
 
 impl Store {
     fn from_connection(mut conn: Connection) -> Result<Self, StoreError> {
@@ -155,7 +172,10 @@ impl Store {
     /// Saves (or refreshes) a reel. Stores the canonical link, never the expiring video URL.
     /// Existing collection memberships are kept.
     pub fn save_reel(&self, reel: ReelInfo) -> Result<(), StoreError> {
-        let url = format!("https://www.instagram.com/reel/{}/", reel.shortcode);
+        // Canonicalized again here, so only a post link can ever be stored.
+        let url = crate::normalize_url(reel.url).map_err(|e| StoreError::Db {
+            detail: e.to_string(),
+        })?;
         self.db().execute(
             "INSERT INTO reel (shortcode, url, author, caption, thumbnail_url, saved_at)
              VALUES (?1, ?2, ?3, ?4, ?5, strftime('%s','now'))
@@ -173,11 +193,100 @@ impl Store {
         Ok(())
     }
 
-    /// Removes a reel everywhere (and its memberships).
+    /// Removes a reel everywhere (its memberships and downloaded files too).
     pub fn unsave_reel(&self, shortcode: String) -> Result<(), StoreError> {
+        let Some(reel) = self.get_saved(shortcode.clone())? else {
+            return Ok(());
+        };
         self.db()
             .execute("DELETE FROM reel WHERE shortcode = ?1", [shortcode])?;
+        remove_file(reel.local_path);
+        remove_file(reel.local_thumbnail);
         Ok(())
+    }
+
+    pub fn get_saved(&self, shortcode: String) -> Result<Option<SavedReel>, StoreError> {
+        Ok(self
+            .db()
+            .query_row(
+                &format!("SELECT {REEL_COLUMNS} FROM reel r WHERE r.shortcode = ?1"),
+                [shortcode],
+                saved_reel,
+            )
+            .optional()?)
+    }
+
+    /// Records the downloaded files of a saved reel. A missing thumbnail keeps the old one.
+    pub fn set_download(
+        &self,
+        shortcode: String,
+        video_path: String,
+        thumbnail_path: Option<String>,
+    ) -> Result<(), StoreError> {
+        let n = self.db().execute(
+            "UPDATE reel SET local_path = ?2, local_thumbnail = COALESCE(?3, local_thumbnail)
+             WHERE shortcode = ?1",
+            params![shortcode, video_path, thumbnail_path],
+        )?;
+        if n == 0 {
+            Err(StoreError::NotFound)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn set_thumbnail(&self, shortcode: String, path: String) -> Result<(), StoreError> {
+        let n = self.db().execute(
+            "UPDATE reel SET local_thumbnail = ?2 WHERE shortcode = ?1",
+            params![shortcode, path],
+        )?;
+        if n == 0 {
+            Err(StoreError::NotFound)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Deletes the downloaded video; the reel stays saved.
+    pub fn remove_download(&self, shortcode: String) -> Result<(), StoreError> {
+        let Some(reel) = self.get_saved(shortcode.clone())? else {
+            return Err(StoreError::NotFound);
+        };
+        self.db().execute(
+            "UPDATE reel SET local_path = NULL WHERE shortcode = ?1",
+            [shortcode],
+        )?;
+        remove_file(reel.local_path);
+        Ok(())
+    }
+
+    /// A downloaded reel as playable offline: `video_url` is the file. Comments and sound
+    /// are not stored, so they are empty. None when there is no downloaded file.
+    pub fn offline_reel(&self, shortcode: String) -> Result<Option<ReelInfo>, StoreError> {
+        let Some(reel) = self.get_saved(shortcode)? else {
+            return Ok(None);
+        };
+        let Some(video) = reel
+            .local_path
+            .and_then(|p| url::Url::from_file_path(p).ok())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(ReelInfo {
+            shortcode: reel.shortcode,
+            url: reel.url,
+            video_url: video.into(),
+            video_headers: Default::default(),
+            thumbnail_url: reel.thumbnail_url,
+            caption: reel.caption,
+            author: reel.author,
+            duration_ms: None,
+            comment_count: None,
+            comments: Vec::new(),
+            music: None,
+            media_id: None,
+            comments_cursor: None,
+        }))
     }
 
     pub fn is_saved(&self, shortcode: String) -> Result<bool, StoreError> {
@@ -324,6 +433,8 @@ mod tests {
     fn reel(code: &str) -> ReelInfo {
         ReelInfo {
             shortcode: code.into(),
+            url: format!("https://www.instagram.com/reel/{code}/?igsh=x"),
+            video_headers: Default::default(),
             video_url: "https://cdn.example/v.mp4?sig=expiring".into(),
             thumbnail_url: Some("https://cdn.example/t.jpg".into()),
             caption: Some("cap".into()),
@@ -374,6 +485,94 @@ mod tests {
         assert_eq!(saved[0].url, "https://www.instagram.com/reel/A/");
         assert!(s.is_saved("A".into()).unwrap());
         assert!(!s.is_saved("B".into()).unwrap());
+    }
+
+    #[test]
+    fn tiktok_videos_are_saved_next_to_reels() {
+        let s = Store::in_memory();
+        let mut t = reel("tt:123");
+        t.url = "https://www.tiktok.com/@a/video/123?x=1".into();
+        s.save_reel(t).unwrap();
+        s.save_reel(reel("A")).unwrap();
+        let c = s.create_collection("Mix".into()).unwrap();
+        s.add_to_collection("tt:123".into(), c.id).unwrap();
+        s.add_to_collection("A".into(), c.id).unwrap();
+        let urls: Vec<_> = s
+            .list_saved(Some(c.id))
+            .unwrap()
+            .into_iter()
+            .map(|r| r.url)
+            .collect();
+        assert_eq!(urls.len(), 2);
+        assert!(urls.contains(&"https://www.tiktok.com/@a/video/123".to_string()));
+    }
+
+    fn scratch(name: &str) -> String {
+        let p = std::env::temp_dir().join(format!("insider-file-{name}-{}", std::process::id()));
+        std::fs::write(&p, b"x").unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn downloads_play_offline_and_are_deleted_with_the_reel() {
+        let s = Store::in_memory();
+        let (video, thumb) = (scratch("video"), scratch("thumb"));
+        assert_eq!(
+            s.set_download("A".into(), video.clone(), None),
+            Err(StoreError::NotFound)
+        );
+        s.save_reel(reel("A")).unwrap();
+        assert!(s.offline_reel("A".into()).unwrap().is_none());
+        s.set_download("A".into(), video.clone(), Some(thumb.clone()))
+            .unwrap();
+        // Saving again must not forget the files.
+        s.save_reel(reel("A")).unwrap();
+        let offline = s.offline_reel("A".into()).unwrap().unwrap();
+        assert!(offline.video_url.starts_with("file:///"));
+        assert_eq!(offline.url, "https://www.instagram.com/reel/A/");
+        assert_eq!(offline.author.as_deref(), Some("someone"));
+
+        s.remove_download("A".into()).unwrap();
+        assert!(!Path::new(&video).exists());
+        assert!(Path::new(&thumb).exists());
+        assert!(s.is_saved("A".into()).unwrap());
+
+        let video = scratch("video2");
+        s.set_download("A".into(), video.clone(), None).unwrap();
+        s.unsave_reel("A".into()).unwrap();
+        assert!(!Path::new(&video).exists() && !Path::new(&thumb).exists());
+    }
+
+    #[test]
+    fn a_vanished_file_is_not_played() {
+        let s = Store::in_memory();
+        s.save_reel(reel("A")).unwrap();
+        s.set_download(
+            "A".into(),
+            "/nonexistent/a.mp4".into(),
+            Some("/nonexistent/a.jpg".into()),
+        )
+        .unwrap();
+        let saved = s.get_saved("A".into()).unwrap().unwrap();
+        assert_eq!((saved.local_path, saved.local_thumbnail), (None, None));
+        assert!(s.offline_reel("A".into()).unwrap().is_none());
+    }
+
+    #[test]
+    fn upgrades_a_version_1_database() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.pragma_update(None, "user_version", 1).unwrap();
+        c.execute(
+            "INSERT INTO reel (shortcode, url, saved_at) VALUES ('A', 'u', 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&mut c).unwrap();
+        let s = Store {
+            conn: Mutex::new(c),
+        };
+        assert_eq!(s.list_saved(None).unwrap()[0].local_thumbnail, None);
     }
 
     #[test]

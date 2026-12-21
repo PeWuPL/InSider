@@ -58,6 +58,11 @@ pub(crate) fn parse_embed(html: &str, shortcode: &str) -> Result<ReelInfo, Embed
     let author = text(media.pointer("/owner/username"));
     Ok(ReelInfo {
         shortcode: shortcode.to_string(),
+        url: crate::link::Link::Instagram {
+            code: shortcode.to_string(),
+        }
+        .canonical(),
+        video_headers: Default::default(),
         video_url,
         thumbnail_url,
         caption,

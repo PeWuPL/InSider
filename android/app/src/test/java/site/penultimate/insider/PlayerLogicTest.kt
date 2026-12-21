@@ -28,7 +28,7 @@ class PlayerLogicTest {
         val errors = listOf(
             ReelException.InvalidUrl(), ReelException.NotFound(), ReelException.LoginRequired(),
             ReelException.RateLimited(), ReelException.Network("timeout"), ReelException.ParseFailed(),
-            ReelException.DurationMismatch(10_000UL, 3_000UL),
+            ReelException.DurationMismatch(10_000UL, 3_000UL), ReelException.Unsupported(), ReelException.Storage("disk full"),
             ReelException.Diagnosed("reel is private or requires login", "page: HTTP 403"),
         )
         val messages = errors.map { messageFor(it) }
@@ -46,6 +46,25 @@ class PlayerLogicTest {
         assertEquals(errors.size, messages.toSet().size)
         messages.forEach { assert(!it.startsWith("Something went wrong")) }
         assertEquals("Database error: disk full", storeMessageFor(StoreException.Db("disk full")))
+    }
+
+    @Test fun downloadWorkIsTaggedWithTheKey() {
+        assertEquals("tt:123", downloadKey(setOf("download", "key:tt:123", "site.Worker")))
+        assertNull(downloadKey(setOf("download")))
+    }
+
+    @Test fun onlineDetailsKeepTheDownloadedVideo() {
+        val online = uniffi.insider_core.ReelInfo(
+            "A", "https://a", "https://cdn/v", mapOf("Cookie" to "x"), null, "new", null, 1_000UL, 3UL,
+            emptyList(), null, "9", "cursor",
+        )
+        val local = online.copy(videoUrl = "file:///a.mp4", videoHeaders = emptyMap(), caption = "old")
+        val merged = withLocalVideo(online, local)
+        assertEquals("file:///a.mp4", merged.videoUrl)
+        assertEquals(emptyMap<String, String>(), merged.videoHeaders)
+        assertNull(merged.durationMs)
+        assertEquals("new", merged.caption)
+        assertEquals("cursor", merged.commentsCursor)
     }
 
     @Test fun formatsTime() {

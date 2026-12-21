@@ -108,8 +108,8 @@ pub(crate) trait Fetcher {
         body: String,
     ) -> Result<HttpResponse, ReelError>;
 
-    /// Value of a cookie this fetcher holds for instagram.com (none by default).
-    fn cookie(&self, _name: &str) -> Option<String> {
+    /// Value of a cookie this fetcher would send to `url` (none by default).
+    fn cookie(&self, _url: &str, _name: &str) -> Option<String> {
         None
     }
 }
@@ -224,6 +224,25 @@ fn strip_query(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or(url)
 }
 
+/// TLS with bundled roots and HTTP/2 offered, as used by every request.
+pub(crate) fn tls_config() -> Result<rustls::ClientConfig, ReelError> {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let mut tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| ReelError::Network {
+        detail: e.to_string(),
+    })?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    // Offer h2 like a browser: Instagram answers HTTP/1.1-only clients differently (429 + login redirect on some networks).
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(tls)
+}
+
 pub(crate) struct ReqwestFetcher {
     client: reqwest::Client,
     jar: std::sync::Arc<reqwest::cookie::Jar>,
@@ -231,20 +250,7 @@ pub(crate) struct ReqwestFetcher {
 
 impl ReqwestFetcher {
     pub(crate) fn new() -> Result<Self, ReelError> {
-        let roots = rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        let mut tls = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| ReelError::Network {
-            detail: e.to_string(),
-        })?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        // Offer h2 like a browser: Instagram answers HTTP/1.1-only clients differently (429 + login redirect on some networks).
-        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let tls = tls_config()?;
         let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
@@ -263,6 +269,11 @@ impl ReqwestFetcher {
 }
 
 impl ReqwestFetcher {
+    /// The configured HTTP client, for file downloads.
+    pub(crate) fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     /// Visits the home page once so Instagram sets its anonymous cookies (csrftoken),
     /// as a browser would before opening a reel. Cookie-less clients get 429 + login
     /// redirects on some networks. Best effort: failures are ignored.
@@ -305,9 +316,9 @@ impl super::verify::RangeFetcher for ReqwestFetcher {
 }
 
 impl Fetcher for ReqwestFetcher {
-    fn cookie(&self, name: &str) -> Option<String> {
+    fn cookie(&self, url: &str, name: &str) -> Option<String> {
         use reqwest::cookie::CookieStore;
-        let url = reqwest::Url::parse("https://www.instagram.com/").ok()?;
+        let url = reqwest::Url::parse(url).ok()?;
         let header = self.jar.cookies(&url)?;
         header.to_str().ok()?.split("; ").find_map(|kv| {
             kv.split_once('=')
@@ -450,7 +461,9 @@ mod tests {
             if self.ok && body == "good" {
                 Ok(ReelInfo {
                     shortcode: shortcode.into(),
+                    url: String::new(),
                     video_url: format!("v-{}", self.ua),
+                    video_headers: Default::default(),
                     thumbnail_url: None,
                     caption: None,
                     author: None,

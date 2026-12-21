@@ -7,13 +7,19 @@
 
 - Links from other apps (VIEW / share sheet) show a black screen with a throbber (`UiState.Opening`) while the reel loads, never the home screen. If loading fails, the home screen appears with the error.
 
+## TikTok (done)
+- Public videos play like reels: author, caption, sound, comments (with "Load more"), Save and collections, Share of the canonical link.
+- Links: `tiktok.com/@user/video/<id>` (also `m.`), and share links `vm.`/`vt.tiktok.com/<code>`, `tiktok.com/t/<code>`, which are resolved when loaded. The TikTok app, if installed, also claims these links.
+- Stored under the key `tt:<id>` in the same `reel` table, so collections mix both sites.
+- Photo slideshows and private videos are not supported. Details: [EXTRACTION.md](EXTRACTION.md).
+
 ## Link cleaning
 - `extract_reel_link(text)` finds the first reel link in free text (a shared message, the clipboard) and runs it through `normalize_url(input)`, the single entry point for every link (intent, share, clipboard, import). `fetch_reel` only receives its output.
-- It validates the host and shortcode and rebuilds `https://www.instagram.com/reel/<code>/`. The whole query string and fragment are dropped, so `si`, `igsh`, `igshid`, `utm_*` never reach the downloader and are never stored or exported.
+- It validates the host and shortcode and rebuilds `https://www.instagram.com/reel/<code>/` (TikTok links: see above). The whole query string and fragment are dropped, so `si`, `igsh`, `igshid`, `utm_*` never reach the downloader and are never stored or exported.
 
 ## Storage
 Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
-- `reel(shortcode PK, url, author, caption, thumbnail_url, saved_at, local_path NULL)`
+- `reel(shortcode PK, url, author, caption, thumbnail_url, saved_at, local_path NULL, local_thumbnail NULL)`
 - `collection(id PK, name UNIQUE, created_at)`
 - `collection_reel(collection_id, shortcode, added_at)` (many-to-many; a reel may be in no collection)
 - Numbered migrations via `PRAGMA user_version`.
@@ -22,11 +28,14 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 ## Collections
 "Save" on the player opens a sheet with existing collections (checkboxes) and "New collection"; saving with none ticked keeps the reel in "All". The home screen lists saved reels (thumbnail, author, caption) with collection chips; rename and delete apply to the selected collection. Deleting a collection never deletes reels. Opening a saved reel re-resolves its video URL.
 
-## Downloads
-- WorkManager job → Rust `download_reel(shortcode, dest, progress_callback)` (UniFFI callback interface, streaming `reqwest`).
-- Re-resolve the video URL right before downloading.
-- Stored in app-private storage; optional "Save to gallery" via MediaStore `Movies/InSider` (no permission on API 29+; minSdk is 26, so hide or fall back below 29).
-- Downloaded reels play offline from `local_path`. Media files are not part of the export.
+## Downloads (done)
+- A "Download" action in the player and in the saved list's menu, for reels and TikToks. A WorkManager job calls Rust `download_reel(url, dir, progress)`, which resolves the link again right before downloading and streams to a `.part` file (renamed only when complete and really an MP4).
+- Downloading saves the post too. Files live in the app's no-backup directory; removing the post or "Delete download" deletes them.
+- A downloaded post plays from the file, also offline, with author and caption (opened from the saved list or a full link; TikTok share links need the network to be resolved). Comments and sound info are not stored; they appear when the post can be fetched again.
+- Saved posts keep a local copy of the thumbnail (CDN links expire).
+- The job is not a foreground service, so a file must arrive within 9 minutes. Files missing after a backup restore are treated as not downloaded.
+- "Save to gallery" copies to `Movies/InSider` (Android 10+ only, so it needs no permission).
+- Media files are not part of the export.
 
 ## Export / import (hex blob + secret key)
 - Payload: versioned JSON `{version, reels, collections, memberships}`, metadata only.

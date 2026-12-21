@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import java.io.File
 import uniffi.insider_core.Collection
 import uniffi.insider_core.ReelInfo
 import uniffi.insider_core.SavedReel
@@ -29,7 +30,7 @@ import uniffi.insider_core.SavedReel
 /** Bottom sheet of the player: save the reel and pick its collections. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SaveSheet(reel: ReelInfo, lib: LibraryViewModel, onDismiss: () -> Unit) {
+internal fun SaveSheet(reel: ReelInfo, lib: LibraryViewModel, onRemoved: () -> Unit, onDismiss: () -> Unit) {
     val collections by lib.collections.collectAsState()
     val message by lib.message.collectAsState()
     var saved by remember { mutableStateOf(false) }
@@ -85,7 +86,7 @@ internal fun SaveSheet(reel: ReelInfo, lib: LibraryViewModel, onDismiss: () -> U
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 if (saved) {
-                    OutlinedButton(onClick = { lib.unsave(reel.shortcode); onDismiss() }) { Text("Remove") }
+                    OutlinedButton(onClick = { lib.unsave(reel.shortcode, onRemoved); onDismiss() }) { Text("Remove") }
                 }
                 Button(
                     enabled = loaded,
@@ -147,7 +148,7 @@ internal fun CollectionChips(
     }
 }
 
-/** One saved reel: thumbnail, author, caption and a menu. Tapping re-resolves and plays it. */
+/** One saved reel: thumbnail, author, caption and a menu. Tapping plays it. */
 @Composable
 internal fun SavedRow(
     reel: SavedReel,
@@ -155,6 +156,11 @@ internal fun SavedRow(
     onOpen: () -> Unit,
     onRemoveFromCollection: () -> Unit,
     onUnsave: () -> Unit,
+    percent: Int?,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onRemoveDownload: () -> Unit,
+    onSaveToGallery: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -163,21 +169,34 @@ internal fun SavedRow(
     ) {
         Box(Modifier.size(width = 56.dp, height = 72.dp).clip(RoundedCornerShape(8.dp))) {
             AsyncImage(
-                model = reel.thumbnailUrl, contentDescription = null,
+                model = reel.localThumbnail?.let(::File) ?: reel.thumbnailUrl, contentDescription = null,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             )
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(reel.author ?: "Instagram reel", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(reel.author ?: "Reel", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             reel.caption?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val status = when {
+                percent != null -> "Downloading $percent%"
+                reel.localPath != null -> "Downloaded"
+                else -> null
+            }
+            status?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
         }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DownloadMenuItems(
+                    downloaded = reel.localPath != null, percent = percent, close = { menu = false },
+                    onDownload = onDownload, onCancel = onCancelDownload,
+                    onRemove = onRemoveDownload, onGallery = onSaveToGallery,
+                )
                 if (collection != null) {
                     DropdownMenuItem(
                         text = { Text("Remove from ${collection.name}") },

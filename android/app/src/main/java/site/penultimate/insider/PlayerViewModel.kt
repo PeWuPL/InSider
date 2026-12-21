@@ -16,6 +16,7 @@ import uniffi.insider_core.ReelInfo
 import uniffi.insider_core.StoreException
 import uniffi.insider_core.extractReelLink
 import uniffi.insider_core.fetchReel
+import uniffi.insider_core.reelKey
 
 sealed interface UiState {
     data object Idle : UiState
@@ -31,12 +32,14 @@ sealed interface UiState {
  * `message` for variants without fields, so each variant is mapped here.
  */
 internal fun messageFor(t: Throwable): String = when (t) {
-    is ReelException.InvalidUrl -> "That is not a valid Instagram reel link."
+    is ReelException.InvalidUrl -> "That is not a valid Instagram or TikTok video link."
     is ReelException.NotFound -> "This reel is not available. It may have been removed or restricted, or the link is wrong."
     is ReelException.LoginRequired -> "This reel is private or requires login."
-    is ReelException.RateLimited -> "Instagram is rate limiting requests, try again later."
+    is ReelException.RateLimited -> "The site is rate limiting requests, try again later."
     is ReelException.Network -> "Network error: ${t.detail}"
-    is ReelException.ParseFailed -> "Could not extract the video from Instagram's response."
+    is ReelException.ParseFailed -> "Could not extract the video from the site's response."
+    is ReelException.Unsupported -> "Photo posts are not supported yet."
+    is ReelException.Storage -> "Could not write the file: ${t.detail}"
     is ReelException.Diagnosed -> "Could not load the reel: ${t.reason}.\nDetails: ${t.detail}"
     is ReelException.DurationMismatch ->
         "The video is ${t.actualMs} ms but ${t.advertisedMs} ms was advertised; " +
@@ -53,6 +56,10 @@ internal fun storeMessageFor(t: Throwable): String = when (t) {
     is StoreException.Db -> "Database error: ${t.detail}"
     else -> messageFor(t)
 }
+
+/** [online] metadata (comments, sound) while the downloaded file of [local] keeps playing. */
+internal fun withLocalVideo(online: ReelInfo, local: ReelInfo): ReelInfo =
+    online.copy(videoUrl = local.videoUrl, videoHeaders = local.videoHeaders, durationMs = null)
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<UiState>(UiState.Idle)
@@ -108,9 +115,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = if (external) UiState.Opening else UiState.Loading
         job = viewModelScope.launch {
             try {
-                val reel = withContext(Dispatchers.IO) { fetchReel(link) }
-                reelPlayer.play(reel.videoUrl, reel.durationMs?.toLong(), autoplay = foreground)
+                val local = withContext(Dispatchers.IO) { downloadedCopy(link) }
+                val reel = local ?: withContext(Dispatchers.IO) { fetchReel(link) }
+                reelPlayer.play(reel.videoUrl, reel.videoHeaders, reel.durationMs?.toLong(), autoplay = foreground)
                 _state.value = UiState.Ready(reel)
+                if (local != null) addOnlineDetails(link, local)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -119,6 +128,28 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = UiState.Error(message)
             }
         }
+    }
+
+    /** The downloaded post behind [link], if any; it plays without the network. */
+    private fun downloadedCopy(link: String): ReelInfo? = try {
+        reelKey(link)?.let { Library.store(getApplication()).offlineReel(it) }
+    } catch (e: Exception) {
+        Log.w("insider", "could not read the downloaded copy", e)
+        null
+    }
+
+    /** Comments and sound are not stored: fetch them when online, without restarting playback. */
+    private suspend fun addOnlineDetails(link: String, local: ReelInfo) {
+        val online = try {
+            withContext(Dispatchers.IO) { fetchReel(link) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.i("insider", "no online details: ${messageFor(e)}")
+            return
+        }
+        val shown = (_state.value as? UiState.Ready)?.reel?.shortcode
+        if (shown == online.shortcode) _state.value = UiState.Ready(withLocalVideo(online, local))
     }
 
     /** Leaves the reel view: stops playback and returns to the home screen. */
