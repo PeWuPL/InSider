@@ -269,6 +269,11 @@ impl ReqwestFetcher {
 }
 
 impl ReqwestFetcher {
+    /// The configured HTTP client, for file downloads.
+    pub(crate) fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     /// Visits the home page once so Instagram sets its anonymous cookies (csrftoken),
     /// as a browser would before opening a reel. Cookie-less clients get 429 + login
     /// redirects on some networks. Best effort: failures are ignored.

@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -72,6 +73,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel(), lib: LibraryViewModel = view
     val libMessage by lib.message.collectAsStateWithLifecycle()
     val warning by vm.warning.collectAsStateWithLifecycle()
     val link by vm.link.collectAsStateWithLifecycle()
+    val downloads by lib.downloads.collectAsStateWithLifecycle()
 
     LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.setForeground(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.setForeground(false) }
@@ -79,7 +81,11 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel(), lib: LibraryViewModel = view
     when (val s = state) {
         is UiState.Ready -> {
             BackHandler { vm.close() }
-            ReelScreen(s.reel, vm.reelPlayer.player, warning, lib, onClose = vm::close)
+            // Deleting the file that is playing: load the post again, from the network.
+            val reload = {
+                if (s.reel.videoUrl.startsWith("file:")) vm.load(s.reel.url, external = true)
+            }
+            ReelScreen(s.reel, vm.reelPlayer.player, warning, lib, onFileRemoved = reload, onClose = vm::close)
         }
         UiState.Opening -> {
             BackHandler { vm.close() }
@@ -102,6 +108,11 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel(), lib: LibraryViewModel = view
             onDeleteCollection = lib::deleteCollection,
             onRemoveFromCollection = lib::removeFromCollection,
             onUnsave = lib::unsave,
+            downloads = downloads,
+            onDownload = { lib.download(it.url, it.shortcode) },
+            onCancelDownload = lib::cancelDownload,
+            onRemoveDownload = lib::removeDownload,
+            onSaveToGallery = lib::saveToGallery,
         )
     }
 }
@@ -132,6 +143,11 @@ private fun HomeScreen(
     onDeleteCollection: (Long) -> Unit,
     onRemoveFromCollection: (String, Long) -> Unit,
     onUnsave: (String) -> Unit,
+    downloads: Map<String, Int>,
+    onDownload: (SavedReel) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onRemoveDownload: (String) -> Unit,
+    onSaveToGallery: (String) -> Unit,
 ) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -172,6 +188,11 @@ private fun HomeScreen(
                     onOpen = { onOpenSaved(r) },
                     onRemoveFromCollection = { filter?.let { onRemoveFromCollection(r.shortcode, it) } },
                     onUnsave = { onUnsave(r.shortcode) },
+                    percent = downloads[r.shortcode],
+                    onDownload = { onDownload(r) },
+                    onCancelDownload = { onCancelDownload(r.shortcode) },
+                    onRemoveDownload = { onRemoveDownload(r.shortcode) },
+                    onSaveToGallery = { onSaveToGallery(r.shortcode) },
                 )
             }
         }
@@ -263,7 +284,8 @@ private fun Logo(modifier: Modifier = Modifier) {
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @Composable
 private fun ReelScreen(
-    reel: ReelInfo, player: Player, warning: String?, lib: LibraryViewModel, onClose: () -> Unit,
+    reel: ReelInfo, player: Player, warning: String?, lib: LibraryViewModel,
+    onFileRemoved: () -> Unit, onClose: () -> Unit,
 ) {
     var playing by remember { mutableStateOf(player.isPlaying) }
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -357,6 +379,7 @@ private fun ReelScreen(
                     Icon(CommentIcon, null, tint = Color.White)
                 }
             }
+            DownloadButton(reel, lib, onFileRemoved)
             ActionButton(onClick = { showSave = true }, label = "Save") {
                 Icon(if (isSaved) BookmarkIcon else BookmarkBorderIcon, null, tint = Color.White)
             }
@@ -422,7 +445,47 @@ private fun ReelScreen(
         }
         reel.music?.let { if (showMusic) MusicSheet(it, onDismiss = { showMusic = false }) }
         if (showComments) CommentsSheet(reel, onDismiss = { showComments = false })
-        if (showSave) SaveSheet(reel, lib, onDismiss = { showSave = false })
+        if (showSave) SaveSheet(reel, lib, onRemoved = onFileRemoved, onDismiss = { showSave = false })
+    }
+}
+
+/** Starts a download; shows its progress; once downloaded, offers what to do with the file. */
+@Composable
+private fun DownloadButton(reel: ReelInfo, lib: LibraryViewModel, onFileRemoved: () -> Unit) {
+    val downloads by lib.downloads.collectAsStateWithLifecycle()
+    val downloadedCodes by lib.downloaded.collectAsStateWithLifecycle()
+    val percent = downloads[reel.shortcode]
+    val downloaded = reel.shortcode in downloadedCodes
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        ActionButton(
+            onClick = {
+                if (percent == null && !downloaded) lib.download(reel.url, reel.shortcode) else menu = true
+            },
+            label = when {
+                percent != null -> "Downloading $percent%"
+                downloaded -> "Downloaded"
+                else -> "Download"
+            },
+        ) {
+            when {
+                percent == 0 -> CircularProgressIndicator(Modifier.size(24.dp), color = Color.White)
+                percent != null -> CircularProgressIndicator(
+                    progress = { percent / 100f }, modifier = Modifier.size(24.dp), color = Color.White,
+                )
+                downloaded -> Icon(Icons.Default.Check, null, tint = Color.White)
+                else -> Icon(DownloadIcon, null, tint = Color.White)
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DownloadMenuItems(
+                downloaded = downloaded, percent = percent, close = { menu = false },
+                onDownload = { lib.download(reel.url, reel.shortcode) },
+                onCancel = { lib.cancelDownload(reel.shortcode) },
+                onRemove = { lib.removeDownload(reel.shortcode, onFileRemoved) },
+                onGallery = { lib.saveToGallery(reel.shortcode) },
+            )
+        }
     }
 }
 

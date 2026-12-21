@@ -19,7 +19,7 @@
 
 ## Storage
 Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
-- `reel(shortcode PK, url, author, caption, thumbnail_url, saved_at, local_path NULL)`
+- `reel(shortcode PK, url, author, caption, thumbnail_url, saved_at, local_path NULL, local_thumbnail NULL)`
 - `collection(id PK, name UNIQUE, created_at)`
 - `collection_reel(collection_id, shortcode, added_at)` (many-to-many; a reel may be in no collection)
 - Numbered migrations via `PRAGMA user_version`.
@@ -28,11 +28,13 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 ## Collections
 "Save" on the player opens a sheet with existing collections (checkboxes) and "New collection"; saving with none ticked keeps the reel in "All". The home screen lists saved reels (thumbnail, author, caption) with collection chips; rename and delete apply to the selected collection. Deleting a collection never deletes reels. Opening a saved reel re-resolves its video URL.
 
-## Downloads
-- WorkManager job → Rust `download_reel(shortcode, dest, progress_callback)` (UniFFI callback interface, streaming `reqwest`).
-- Re-resolve the video URL right before downloading.
-- Stored in app-private storage; optional "Save to gallery" via MediaStore `Movies/InSider` (no permission on API 29+; minSdk is 26, so hide or fall back below 29).
-- Downloaded reels play offline from `local_path`. Media files are not part of the export.
+## Downloads (done)
+- A "Download" action in the player and in the saved list's menu, for reels and TikToks. A WorkManager job calls Rust `download_reel(url, dir, progress)`, which resolves the link again right before downloading and streams to a `.part` file (renamed only when complete and really an MP4).
+- Downloading saves the post too. Files live in the app's no-backup directory; removing the post or "Delete download" deletes them.
+- A downloaded post plays from the file, also offline, with author and caption. Comments and sound info are not stored; they appear when the post can be fetched again.
+- Saved posts keep a local copy of the thumbnail (CDN links expire).
+- "Save to gallery" copies to `Movies/InSider` (Android 10+ only, so it needs no permission).
+- Media files are not part of the export.
 
 ## Export / import (hex blob + secret key)
 - Payload: versioned JSON `{version, reels, collections, memberships}`, metadata only.

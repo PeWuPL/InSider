@@ -8,7 +8,8 @@ Rust core (fetch + parse) → UniFFI → Kotlin/Compose UI → Media3 ExoPlayer.
 - Opening links: reel links tapped elsewhere and text shared to InSider open the reel. Android cannot verify instagram.com, so enable it once under App info → Open by default → Add links.
 - Saved reels: save a reel (optionally into collections) from the player; the home screen lists them with collection filters. Links opened from other apps show a black screen with a throbber while they load.
 - TikTok: paste, open or share a video link; playback, comments, sound info and saving work like reels.
-- Planned: downloads, encrypted export/import. See the [Roadmap](docs/ROADMAP.md) and [planned features](docs/FEATURES.md).
+- Downloads: keep a video on the device, play it offline, or copy it to the gallery (Android 10+).
+- Planned: encrypted export/import. See the [Roadmap](docs/ROADMAP.md) and [planned features](docs/FEATURES.md).
 - Only public videos work. Extraction relies on the sites' page markup and may break when it changes.
 
 ## Build
