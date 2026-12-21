@@ -23,10 +23,18 @@ pub(crate) async fn fetch<F: Fetcher>(f: &F, link: &Link) -> Result<ReelInfo, Re
     }
     let page = checked(f.get(&link.canonical(), DESKTOP_UA).await?)?;
     // A share link redirects to the video; an unknown one ends on the home page.
-    let id = match Link::parse(&page.final_url).ok().as_ref().unwrap_or(link) {
+    let target = Link::parse(&page.final_url).unwrap_or_else(|_| link.clone());
+    let id = match &target {
         Link::TikTok { id, .. } => id.clone(),
         Link::TikTokPhoto { .. } => return Err(ReelError::Unsupported),
         _ => return Err(ReelError::NotFound),
+    };
+    // It may redirect to the encoded-id form, whose page has no video: ask for the numeric one.
+    let path = page.final_url.split(['?', '#']).next().unwrap_or("");
+    let page = if path.contains(&id) {
+        page
+    } else {
+        checked(f.get(&target.canonical(), DESKTOP_UA).await?)?
     };
     let mut info = parse_video(&page.body, &id)?;
     info.video_headers = HashMap::from([("Referer".to_string(), ORIGIN.to_string())]);
@@ -361,6 +369,25 @@ mod tests {
                 .await
                 .unwrap_err(),
             ReelError::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_an_encoded_id_loads_the_numeric_page() {
+        let target =
+            format!("https://www.tiktok.com/@some.cats_1/video/e1abc?share_item_id={ID}&u_code=x");
+        let f = Fake::new(&[
+            (200, &target, "<html>no video here</html>"),
+            (200, "", PAGE),
+            (200, "", COMMENTS),
+        ]);
+        let v = fetch(&f, &link("https://vm.tiktok.com/ZMabc/"))
+            .await
+            .unwrap();
+        assert_eq!(v.media_id.as_deref(), Some(ID));
+        assert_eq!(
+            f.seen.lock().unwrap()[1],
+            format!("https://www.tiktok.com/@some.cats_1/video/{ID}")
         );
     }
 
