@@ -58,6 +58,8 @@ Live check: `cargo test -p insider-core live_page -- --ignored --nocapture`. Fix
 - `video.duration` is whole seconds (58 for a 58.567 s file), so the duration check is skipped.
 - Comments: `GET /api/comment/list/?aid=1988&aweme_id=<id>&count=20&cursor=<n>` answers without a signature or cookies (`comments[]{cid,text,digg_count,create_time,user.unique_id}`, `has_more`, `cursor`). The sample returned 7 of 12 (the count includes replies). **Pages after the first are not verified** (the sample has one). Replies are out of scope.
 
+**Encoded ids (seen 2026-12-21):** links from the mobile share page can carry an encoded id in the path (`/video/e1mnw…`) and the numeric one in `share_item_id`. The page for the encoded form answers `statusCode` 100002, so the app takes the id from `share_item_id`, the only query value it reads. Without that parameter such a link is rejected.
+
 **Not verified:** share links (`vm.`, `vt.`, `/t/`) with a real code; they are expected to redirect to the video page, and an unknown code ends on the home page (reported as not found).
 
 **Not supported:** photo slideshows (`/photo/`, `imagePost`), private videos, anything needing a login. If TikTok starts requiring signed requests or a captcha, extraction fails; the app does not work around it. Automated access likely violates TikTok's Terms of Service: personal use only.
