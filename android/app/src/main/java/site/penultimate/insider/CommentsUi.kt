@@ -52,6 +52,14 @@ internal fun mergeComments(shown: List<Comment>, page: List<Comment>): List<Comm
     return shown + page.filter { it.id == null || seen.add(it.id!!) }
 }
 
+/**
+ * The cursor to continue from after the page loaded at [after], or null at the end of the
+ * list. A page of comments that were all shown already ends it, so "Load more" cannot
+ * repeat; a page with no text comments at all (stickers, images) does not.
+ */
+internal fun cursorAfter(after: String, next: String?, received: Int, added: Int): String? =
+    next?.takeIf { it != after && (received == 0 || added > 0) }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CommentsSheet(reel: ReelInfo, onDismiss: () -> Unit) {
@@ -72,8 +80,7 @@ internal fun CommentsSheet(reel: ReelInfo, onDismiss: () -> Unit) {
             try {
                 val page = fetchMoreComments(reel.url, id, after)
                 val merged = mergeComments(comments, page.comments)
-                // A page that adds nothing new ends the list, so "Load more" cannot repeat.
-                cursor = if (merged.size == comments.size) null else page.nextCursor
+                cursor = cursorAfter(after, page.nextCursor, page.comments.size, merged.size - comments.size)
                 comments = merged
             } catch (e: CancellationException) {
                 throw e

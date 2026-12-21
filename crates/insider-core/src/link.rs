@@ -42,7 +42,12 @@ impl Link {
         let link = if is("instagram.com") {
             instagram(&seg)
         } else if is("tiktok.com") {
-            tiktok(host, &seg)
+            // The one query value that is read: some share links name the video only there.
+            let share_item_id = url
+                .query_pairs()
+                .find(|(k, _)| k == "share_item_id")
+                .map(|(_, v)| v.into_owned());
+            tiktok(host, &seg, share_item_id.as_deref())
         } else {
             None
         };
@@ -90,7 +95,12 @@ fn instagram(seg: &[&str]) -> Option<Link> {
     })
 }
 
-fn tiktok(host: &str, seg: &[&str]) -> Option<Link> {
+/// A numeric TikTok video id.
+fn is_tiktok_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= TIKTOK_ID_MAX && id.chars().all(|c| c.is_ascii_digit())
+}
+
+fn tiktok(host: &str, seg: &[&str], share_item_id: Option<&str>) -> Option<Link> {
     let is_code = |c: &str| !c.is_empty() && c.chars().all(|c| c.is_ascii_alphanumeric());
     if let "vm.tiktok.com" | "vt.tiktok.com" = host {
         return match seg {
@@ -111,10 +121,14 @@ fn tiktok(host: &str, seg: &[&str]) -> Option<Link> {
             let user_ok = user
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
-            let id_ok = !id.is_empty()
-                && id.len() <= TIKTOK_ID_MAX
-                && id.chars().all(|c| c.is_ascii_digit());
-            if !user_ok || !id_ok {
+            // The path holds the id, or (in links copied from the mobile share page) an
+            // encoded form of it that TikTok's desktop page does not accept.
+            let id = if is_tiktok_id(id) {
+                *id
+            } else {
+                share_item_id.filter(|s| is_code(id) && is_tiktok_id(s))?
+            };
+            if !user_ok {
                 return None;
             }
             let (user, id) = (user.to_string(), id.to_string());
@@ -152,6 +166,27 @@ mod tests {
             Link::parse(want).unwrap().key().unwrap(),
             "tt:7399372831835950366"
         );
+    }
+
+    #[test]
+    fn an_encoded_id_is_replaced_by_the_shared_item_id() {
+        let input = "https://www.tiktok.com/@_some.one_/video/e1abc09xyz?_r=1&share_item_id=7000000000000000123&u_code=x&utm_source=copy";
+        assert_eq!(
+            canonical(input),
+            "https://www.tiktok.com/@_some.one_/video/7000000000000000123"
+        );
+        // A numeric id in the path wins over the query.
+        assert_eq!(
+            canonical("https://www.tiktok.com/@a/video/1?share_item_id=2"),
+            "https://www.tiktok.com/@a/video/1"
+        );
+        for bad in [
+            "https://www.tiktok.com/@a/video/e1abc?share_item_id=xyz",
+            "https://www.tiktok.com/@a/video/e1abc?share_item_id=",
+            "https://www.tiktok.com/@a/video/e1%2Fabc?share_item_id=2",
+        ] {
+            assert!(Link::parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
