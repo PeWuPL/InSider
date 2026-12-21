@@ -31,8 +31,9 @@ Rust owns the data (`rusqlite`, bundled); Kotlin passes the app files directory.
 ## Downloads (done)
 - A "Download" action in the player and in the saved list's menu, for reels and TikToks. A WorkManager job calls Rust `download_reel(url, dir, progress)`, which resolves the link again right before downloading and streams to a `.part` file (renamed only when complete and really an MP4).
 - Downloading saves the post too. Files live in the app's no-backup directory; removing the post or "Delete download" deletes them.
-- A downloaded post plays from the file, also offline, with author and caption. Comments and sound info are not stored; they appear when the post can be fetched again.
+- A downloaded post plays from the file, also offline, with author and caption (opened from the saved list or a full link; TikTok share links need the network to be resolved). Comments and sound info are not stored; they appear when the post can be fetched again.
 - Saved posts keep a local copy of the thumbnail (CDN links expire).
+- The job is not a foreground service, so a file must arrive within 9 minutes. Files missing after a backup restore are treated as not downloaded.
 - "Save to gallery" copies to `Movies/InSider` (Android 10+ only, so it needs no permission).
 - Media files are not part of the export.
 

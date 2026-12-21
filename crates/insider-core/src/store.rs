@@ -96,6 +96,8 @@ fn clean_name(name: &str) -> Result<&str, StoreError> {
 }
 
 fn saved_reel(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedReel> {
+    // A restored backup brings back the database but not the downloaded files.
+    let existing = |p: Option<String>| p.filter(|p| Path::new(p).is_file());
     Ok(SavedReel {
         shortcode: row.get(0)?,
         url: row.get(1)?,
@@ -103,8 +105,8 @@ fn saved_reel(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedReel> {
         caption: row.get(3)?,
         thumbnail_url: row.get(4)?,
         saved_at: row.get(5)?,
-        local_path: row.get(6)?,
-        local_thumbnail: row.get(7)?,
+        local_path: existing(row.get(6)?),
+        local_thumbnail: existing(row.get(7)?),
     })
 }
 
@@ -266,7 +268,6 @@ impl Store {
         };
         let Some(video) = reel
             .local_path
-            .filter(|p| Path::new(p).is_file())
             .and_then(|p| url::Url::from_file_path(p).ok())
         else {
             return Ok(None);
@@ -546,8 +547,14 @@ mod tests {
     fn a_vanished_file_is_not_played() {
         let s = Store::in_memory();
         s.save_reel(reel("A")).unwrap();
-        s.set_download("A".into(), "/nonexistent/a.mp4".into(), None)
-            .unwrap();
+        s.set_download(
+            "A".into(),
+            "/nonexistent/a.mp4".into(),
+            Some("/nonexistent/a.jpg".into()),
+        )
+        .unwrap();
+        let saved = s.get_saved("A".into()).unwrap().unwrap();
+        assert_eq!((saved.local_path, saved.local_thumbnail), (None, None));
         assert!(s.offline_reel("A".into()).unwrap().is_none());
     }
 

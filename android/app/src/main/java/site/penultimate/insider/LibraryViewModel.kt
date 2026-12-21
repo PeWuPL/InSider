@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.await
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -166,14 +167,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Removes the post with its files; [then] runs afterwards on the main thread. */
-    fun unsave(shortcode: String, then: () -> Unit = {}) {
-        work.cancelDownload(shortcode)
-        run(then) { store.unsaveReel(shortcode) }
+    fun unsave(shortcode: String, then: () -> Unit = {}) = run(then) {
+        // Wait until the download is stopped, so it cannot record the post again.
+        work.cancelDownload(shortcode).await()
+        Library.writes.withLock { store.unsaveReel(shortcode) }
     }
 
     fun download(url: String, shortcode: String) = work.download(url, shortcode)
 
-    fun cancelDownload(shortcode: String) = work.cancelDownload(shortcode)
+    fun cancelDownload(shortcode: String) {
+        work.cancelDownload(shortcode)
+    }
 
     fun removeDownload(shortcode: String, then: () -> Unit = {}) =
         run(then) { store.removeDownload(shortcode) }

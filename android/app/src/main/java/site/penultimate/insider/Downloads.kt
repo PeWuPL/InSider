@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.Operation
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -25,7 +26,11 @@ import androidx.work.workDataOf
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uniffi.insider_core.Download
 import uniffi.insider_core.DownloadProgress
 import uniffi.insider_core.Store
 import uniffi.insider_core.downloadReel
@@ -37,6 +42,9 @@ internal object Library {
     fun store(context: Context): Store = store ?: synchronized(this) {
         store ?: Store.open(context.applicationContext.filesDir.absolutePath).also { store = it }
     }
+
+    /** Held while a download is recorded and while a post is removed, so they cannot interleave. */
+    val writes = Mutex()
 
     /** Downloaded videos and thumbnails: private, and too big for Android's app backup. */
     fun downloadsDir(context: Context): String = File(context.noBackupFilesDir, "downloads").absolutePath
@@ -64,24 +72,30 @@ internal fun WorkManager.download(url: String, key: String) {
     enqueueUniqueWork(workName(key), ExistingWorkPolicy.KEEP, request)
 }
 
-internal fun WorkManager.cancelDownload(key: String) {
-    cancelUniqueWork(workName(key))
-}
+internal fun WorkManager.cancelDownload(key: String): Operation = cancelUniqueWork(workName(key))
 
 /** Downloads a post and records it in the library (saving it if it was not saved yet). */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val url = inputData.getString(DATA_URL) ?: return@withContext Result.failure()
+        var done: Download? = null
+        var recorded = false
         try {
             val progress = object : DownloadProgress {
                 override fun onProgress(percent: UByte) {
                     setProgressAsync(workDataOf(DATA_PERCENT to percent.toInt()))
                 }
             }
-            val done = downloadReel(url, Library.downloadsDir(applicationContext), progress)
-            val store = Library.store(applicationContext)
-            store.saveReel(done.reel)
-            store.setDownload(done.reel.shortcode, done.videoPath, done.thumbnailPath)
+            val download = downloadReel(url, Library.downloadsDir(applicationContext), progress)
+            done = download
+            Library.writes.withLock {
+                // Removing the post cancels this work first; it must not bring the post back.
+                ensureActive()
+                val store = Library.store(applicationContext)
+                store.saveReel(download.reel)
+                store.setDownload(download.reel.shortcode, download.videoPath, download.thumbnailPath)
+                recorded = true
+            }
             Result.success()
         } catch (e: CancellationException) {
             throw e
@@ -89,7 +103,18 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val message = storeMessageFor(e)
             Log.w("insider", "download failed: $message", e)
             Result.failure(workDataOf(DATA_ERROR to message))
+        } finally {
+            if (!recorded) done?.let(::discard)
         }
+    }
+
+    /** Deletes the files of a download that did not make it into the library. */
+    private fun discard(download: Download) {
+        File(download.videoPath).delete()
+        // A post saved earlier keeps using its thumbnail.
+        val saved = runCatching { Library.store(applicationContext).isSaved(download.reel.shortcode) }
+        if (saved.getOrDefault(true)) return
+        download.thumbnailPath?.let { File(it).delete() }
     }
 }
 

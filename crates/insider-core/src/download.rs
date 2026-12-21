@@ -6,13 +6,15 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::extract::chain::{DESKTOP_UA, ReqwestFetcher, status_error};
 use crate::{ReelError, ReelInfo};
 
-/// Limit for a whole file; a stalled transfer fails much sooner.
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Limit for a whole file; a stalled transfer fails much sooner. Below the 10 minutes after
+/// which Android stops a background job and would restart it from the beginning.
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(9 * 60);
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_THUMBNAIL: u64 = 10 * 1024 * 1024;
 
@@ -43,6 +45,7 @@ pub async fn download_reel(
     let stem = file_stem(&reel.shortcode)?;
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).map_err(storage)?;
+    remove_stale_parts(&dir);
     let fetcher = ReqwestFetcher::new()?;
     let video = dir.join(format!("{stem}.mp4"));
     save_to(
@@ -54,10 +57,13 @@ pub async fn download_reel(
         Some(progress.as_ref()),
     )
     .await?;
+    // Removed again if the download is cancelled before it is handed over.
+    let handover = Part::new(video.clone());
     let thumbnail = match &reel.thumbnail_url {
         Some(t) => thumbnail(&fetcher, t, &dir, &stem).await.ok(),
         None => None,
     };
+    handover.keep();
     Ok(Download {
         reel,
         video_path: path_string(&video),
@@ -98,15 +104,18 @@ async fn thumbnail(
 }
 
 /// File name for a storage key. Keys come from links, so anything that could leave the
-/// directory is refused.
+/// directory is refused. A TikTok key gets a `.`, which no Instagram shortcode contains.
 fn file_stem(key: &str) -> Result<String, ReelError> {
-    let stem = key.replacen("tt:", "tt-", 1);
-    let safe = !stem.is_empty()
-        && stem
+    let (prefix, id) = match key.strip_prefix("tt:") {
+        Some(id) => ("tt.", id),
+        None => ("", key),
+    };
+    let safe = !id.is_empty()
+        && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if safe {
-        Ok(stem)
+        Ok(format!("{prefix}{id}"))
     } else {
         Err(ReelError::InvalidUrl)
     }
@@ -128,13 +137,59 @@ enum Kind {
     Image,
 }
 
-/// A partly written file, removed unless it was completed (also when the future is dropped).
-struct Part(PathBuf);
+/// A file that is not finished with: removed on drop (also when the future is dropped)
+/// unless it is kept.
+struct Part(Option<PathBuf>);
+
+impl Part {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    fn keep(mut self) {
+        self.0 = None;
+    }
+}
 
 impl Drop for Part {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
     }
+}
+
+/// A temporary name of its own for every write: the same file may be written twice at once.
+fn part_path(dest: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut name = dest.as_os_str().to_owned();
+    name.push(format!(".{}.part", NEXT.fetch_add(1, Ordering::Relaxed)));
+    PathBuf::from(name)
+}
+
+/// Deletes partial files that a killed process left behind.
+fn remove_stale_parts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
+        let stale = path.extension().is_some_and(|e| e == "part")
+            && std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > TOTAL_TIMEOUT));
+        if stale {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// JPEG, PNG, GIF, WebP or HEIF/AVIF, told by the first bytes.
+fn is_image(head: &[u8]) -> bool {
+    head.starts_with(&[0xFF, 0xD8, 0xFF])
+        || head.starts_with(b"\x89PNG")
+        || head.starts_with(b"GIF8")
+        || (head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP"))
+        || head.get(4..8) == Some(b"ftyp")
 }
 
 async fn save_to(
@@ -167,11 +222,9 @@ async fn save_to(
         return Err(e);
     }
     let total = resp.content_length();
-    // The whole name plus a suffix: a post's video and thumbnail may be written at once.
-    let mut partial = dest.as_os_str().to_owned();
-    partial.push(".part");
-    let part = Part(PathBuf::from(partial));
-    let mut file = File::create(&part.0).map_err(storage)?;
+    let partial = part_path(dest);
+    let part = Part::new(partial.clone());
+    let mut file = File::create(&partial).map_err(storage)?;
     let mut head = Vec::new();
     let mut written = 0u64;
     let mut percent = 0u8;
@@ -201,12 +254,18 @@ async fn save_to(
             detail: "the download is incomplete".to_string(),
         });
     }
-    // An error page answered with 200 must not be kept as a video.
-    if kind == Kind::Video && head.get(4..8) != Some(b"ftyp") {
+    // An error page answered with 200 must not be kept as a video or thumbnail.
+    let expected = match kind {
+        Kind::Video => head.get(4..8) == Some(b"ftyp"),
+        Kind::Image => is_image(&head),
+    };
+    if !expected {
         return Err(ReelError::ParseFailed);
     }
     file.sync_all().map_err(storage)?;
-    std::fs::rename(&part.0, dest).map_err(storage)
+    std::fs::rename(&partial, dest).map_err(storage)?;
+    part.keep();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -278,7 +337,7 @@ mod tests {
         assert_eq!(std::fs::read(d.join("a.mp4")).unwrap(), MP4);
         assert_eq!(seen.0.lock().unwrap().last(), Some(&100));
         assert!(server.join().unwrap().contains("cookie: a=b"));
-        assert!(!d.join("a.mp4.part").exists());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1); // no partial file
         std::fs::remove_dir_all(d).ok();
     }
 
@@ -302,10 +361,47 @@ mod tests {
         std::fs::remove_dir_all(d).ok();
     }
 
+    #[tokio::test]
+    async fn a_page_is_not_kept_as_a_thumbnail() {
+        let d = dir("image");
+        let dest = d.join("a.jpg");
+        std::fs::write(&dest, b"old").unwrap();
+        let (url, server) = serve("200 OK", 6, b"<html>");
+        let fetcher = ReqwestFetcher::new().unwrap();
+        let result = save_to(
+            fetcher.client(),
+            &url,
+            &HashMap::new(),
+            &dest,
+            Kind::Image,
+            None,
+        )
+        .await;
+        assert_eq!(result, Err(ReelError::ParseFailed));
+        server.join().unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn only_old_partial_files_are_swept() {
+        let d = dir("stale");
+        let (old, new) = (part_path(&d.join("a.mp4")), part_path(&d.join("a.mp4")));
+        assert_ne!(old, new);
+        let long_ago = std::time::SystemTime::now() - TOTAL_TIMEOUT * 2;
+        File::create(&old).unwrap().set_modified(long_ago).unwrap();
+        File::create(&new).unwrap();
+        remove_stale_parts(&d);
+        assert!(!old.exists() && new.exists());
+        std::fs::remove_dir_all(d).ok();
+    }
+
     #[test]
     fn file_names_stay_inside_the_directory() {
         assert_eq!(file_stem("Ab_1-c").unwrap(), "Ab_1-c");
-        assert_eq!(file_stem("tt:123").unwrap(), "tt-123");
+        assert_eq!(file_stem("tt:123").unwrap(), "tt.123");
+        assert_ne!(file_stem("tt-123").unwrap(), file_stem("tt:123").unwrap());
         for bad in ["", "..", "a/b", "a.b", "a%2Fb", "x:y"] {
             assert!(file_stem(bad).is_err(), "{bad}");
         }
