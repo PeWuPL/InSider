@@ -5,7 +5,7 @@
 4. Player UI (done)
 5. Link handling: open reel links in InSider, strip tracking params (`?si=`) (done; share-sheet check on a device pending)
 6. Storage and collections: save a reel, collections, saved list on the home screen (done)
-7. Downloads
+7. Downloads (done)
 8. Encrypted export/import
 9. Caching, error UX, hardening (release build, signing and README done)
 10. Material 3 UI, i18n, settings (cross-cutting; start alongside 5–6)

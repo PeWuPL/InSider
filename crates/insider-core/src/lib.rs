@@ -3,11 +3,13 @@
 
 uniffi::setup_scaffolding!();
 
+mod download;
 mod error;
 mod extract;
 mod link;
 mod store;
 
+pub use download::{Download, DownloadProgress, cache_thumbnail, download_reel};
 pub use error::{ReelError, StoreError};
 pub use store::{Collection, SavedReel, Store};
 

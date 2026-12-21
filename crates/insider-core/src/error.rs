@@ -17,6 +17,9 @@ pub enum ReelError {
     /// A post that is not a video (a TikTok photo slideshow).
     #[error("this kind of post is not supported yet")]
     Unsupported,
+    /// A download could not be written (for example, the storage is full).
+    #[error("could not write the file: {detail}")]
+    Storage { detail: String },
     /// Every extractor failed; `detail` lists what each one saw (status, redirect, error).
     #[error("{reason} ({detail})")]
     Diagnosed { reason: String, detail: String },
@@ -37,6 +40,7 @@ impl ReelError {
             Self::DurationMismatch { .. } => 1,
             Self::ParseFailed => 1,
             Self::Unsupported => 1,
+            Self::Storage { .. } => 1,
             Self::Diagnosed { .. } => 1,
             Self::InvalidUrl => 0,
         }

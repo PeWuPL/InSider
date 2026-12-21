@@ -12,6 +12,7 @@
 | Player | Media3 ExoPlayer + media3-ui-compose | |
 | UI | Jetpack Compose, Material 3 | |
 | Images | Coil 3 (compose + okhttp network) | saved-reel thumbnails |
+| Background downloads | WorkManager (`work-runtime-ktx`) | survives leaving the screen, cancellable, reports progress |
 | Runtime | JNA (aar) | required by UniFFI Kotlin |
 
 Not chosen: hand-written JNI (`jni`, `robusta_jni`) — more boilerplate.
