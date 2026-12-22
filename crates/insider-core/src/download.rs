@@ -42,6 +42,9 @@ pub async fn download_reel(
     progress: Arc<dyn DownloadProgress>,
 ) -> Result<Download, ReelError> {
     let reel = crate::fetch_reel(url).await?;
+    if !reel.slides.is_empty() {
+        return Err(ReelError::Unsupported);
+    }
     let stem = file_stem(&reel.shortcode)?;
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).map_err(storage)?;

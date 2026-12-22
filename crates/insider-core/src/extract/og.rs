@@ -132,6 +132,7 @@ pub(crate) fn parse_og(html: &str, shortcode: &str) -> Result<ReelInfo, OgError>
         music: None,
         media_id: None,
         comments_cursor: None,
+        slides: Vec::new(),
     })
 }
 

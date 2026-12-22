@@ -473,6 +473,7 @@ mod tests {
                     music: None,
                     media_id: None,
                     comments_cursor: None,
+                    slides: Vec::new(),
                 })
             } else {
                 Err(ReelError::ParseFailed)
@@ -681,6 +682,31 @@ mod tests {
             .get(&OgExtractor.url("C0000000000"), OgExtractor.user_agent())
             .await;
         println!("live result: {:?}", r.map(|r| (r.status, r.body.len())));
+    }
+
+    /// Live check of photo posts: every slide loads, and more comments of the first post.
+    #[tokio::test]
+    #[ignore]
+    async fn live_photos() {
+        let f = ReqwestFetcher::new().unwrap();
+        // Photos only, photos mixed with videos (shown as covers), a single photo.
+        for (code, slides) in [("DhP7sh0FpUq", 14), ("DBJj88yP90V", 8), ("DgtcDprF1ep", 1)] {
+            let url = format!("https://www.instagram.com/p/{code}/");
+            let r = crate::fetch_reel(url.clone()).await.unwrap();
+            println!("{code}: {} slides", r.slides.len());
+            assert_eq!(r.slides.len(), slides, "{code}");
+            for s in &r.slides {
+                let resp = f.client().get(s).send().await.unwrap();
+                assert!(resp.status().is_success());
+                let kind = resp.headers()["content-type"].to_str().unwrap();
+                assert!(kind.starts_with("image/"), "{code}: {kind}");
+            }
+            if code == "DhP7sh0FpUq" {
+                let (id, cursor) = (r.media_id.unwrap(), r.comments_cursor.unwrap());
+                let more = crate::fetch_more_comments(url, id, cursor).await.unwrap();
+                assert!(!more.comments.is_empty());
+            }
+        }
     }
 
     /// Live end-to-end check against a public reel (needs network; Instagram may

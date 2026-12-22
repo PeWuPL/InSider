@@ -286,6 +286,7 @@ impl Store {
             music: None,
             media_id: None,
             comments_cursor: None,
+            slides: Vec::new(),
         }))
     }
 
@@ -445,6 +446,7 @@ mod tests {
             music: None,
             media_id: None,
             comments_cursor: None,
+            slides: Vec::new(),
         }
     }
 

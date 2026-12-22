@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -216,7 +217,7 @@ private fun Header(
         Spacer(Modifier.height(16.dp))
         Text("InSider", style = MaterialTheme.typography.displaySmall)
         Text(
-            "Watch public Instagram reels and TikTok videos without logging in.",
+            "Watch public Instagram reels, photos and TikTok videos without logging in.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -300,6 +301,9 @@ private fun ReelScreen(
     val context = LocalContext.current
     val savedCodes by lib.savedCodes.collectAsStateWithLifecycle()
     val isSaved = reel.shortcode in savedCodes
+    // A photo post has slides to swipe and nothing to play.
+    val isPhotos = reel.slides.isNotEmpty()
+    val pager = rememberPagerState { reel.slides.size }
 
     // The reel background is always black: keep status/nav bar icons light, restore afterwards.
     val view = LocalView.current
@@ -336,24 +340,28 @@ private fun ReelScreen(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        ContentFrame(
-            player = player,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Fit,
-        )
-        // Tap anywhere on the video to pause / resume.
-        Box(
-            Modifier.fillMaxSize().clickable(
-                interactionSource = remember { MutableInteractionSource() }, indication = null,
-            ) { togglePlayback(player) },
-        )
-        if (!playing) {
-            Icon(
-                Icons.Default.PlayArrow, contentDescription = "Paused",
-                tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.align(Alignment.Center).size(72.dp)
-                    .clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)),
+        if (isPhotos) {
+            PhotoPager(reel.slides, pager, Modifier.fillMaxSize())
+        } else {
+            ContentFrame(
+                player = player,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
             )
+            // Tap anywhere on the video to pause / resume.
+            Box(
+                Modifier.fillMaxSize().clickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null,
+                ) { togglePlayback(player) },
+            )
+            if (!playing) {
+                Icon(
+                    Icons.Default.PlayArrow, contentDescription = "Paused",
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.align(Alignment.Center).size(72.dp)
+                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)),
+                )
+            }
         }
 
         IconButton(
@@ -379,7 +387,7 @@ private fun ReelScreen(
                     Icon(CommentIcon, null, tint = Color.White)
                 }
             }
-            DownloadButton(reel, lib, onFileRemoved)
+            if (!isPhotos) DownloadButton(reel, lib, onFileRemoved)
             ActionButton(onClick = { showSave = true }, label = "Save") {
                 Icon(if (isSaved) BookmarkIcon else BookmarkBorderIcon, null, tint = Color.White)
             }
@@ -391,18 +399,20 @@ private fun ReelScreen(
                 }
                 context.startActivity(Intent.createChooser(send, null))
             }, label = "Share") { Icon(Icons.Default.Share, null, tint = Color.White) }
-            if (showVolume) {
-                // Vertical slider: a horizontal one rotated by -90°, laid out with swapped size.
-                Box(Modifier.height(140.dp).width(40.dp), contentAlignment = Alignment.Center) {
-                    Slider(
-                        value = volume,
-                        onValueChange = { volume = it; player.volume = it },
-                        modifier = Modifier.requiredWidth(140.dp).rotate(-90f),
-                    )
+            if (!isPhotos) {
+                if (showVolume) {
+                    // Vertical slider: a horizontal one rotated by -90°, laid out with swapped size.
+                    Box(Modifier.height(140.dp).width(40.dp), contentAlignment = Alignment.Center) {
+                        Slider(
+                            value = volume,
+                            onValueChange = { volume = it; player.volume = it },
+                            modifier = Modifier.requiredWidth(140.dp).rotate(-90f),
+                        )
+                    }
                 }
-            }
-            ActionButton(onClick = { showVolume = !showVolume }, label = "Volume") {
-                Icon(if (volume <= 0f) MuteIcon else VolumeIcon, null, tint = Color.White)
+                ActionButton(onClick = { showVolume = !showVolume }, label = "Volume") {
+                    Icon(if (volume <= 0f) MuteIcon else VolumeIcon, null, tint = Color.White)
+                }
             }
         }
 
@@ -429,19 +439,27 @@ private fun ReelScreen(
                     }
                 }
             }
-            Text(
-                "${formatTime(positionMs)} / ${formatTime(durationMs)}",
-                color = Color.White, style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(end = 64.dp),
-            )
-            Slider(
-                value = positionMs.toFloat(),
-                onValueChange = { dragging = true; positionMs = it.toLong() },
-                onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
-                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                // Keep clear of the action column on the right.
-                modifier = Modifier.fillMaxWidth().padding(end = 64.dp),
-            )
+            if (isPhotos) {
+                Text(
+                    "${pager.currentPage + 1} / ${reel.slides.size}",
+                    color = Color.White, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(end = 64.dp, bottom = 8.dp),
+                )
+            } else {
+                Text(
+                    "${formatTime(positionMs)} / ${formatTime(durationMs)}",
+                    color = Color.White, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(end = 64.dp),
+                )
+                Slider(
+                    value = positionMs.toFloat(),
+                    onValueChange = { dragging = true; positionMs = it.toLong() },
+                    onValueChangeFinished = { player.seekTo(positionMs); dragging = false },
+                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                    // Keep clear of the action column on the right.
+                    modifier = Modifier.fillMaxWidth().padding(end = 64.dp),
+                )
+            }
         }
         reel.music?.let { if (showMusic) MusicSheet(it, onDismiss = { showMusic = false }) }
         if (showComments) CommentsSheet(reel, onDismiss = { showComments = false })

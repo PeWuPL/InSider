@@ -14,7 +14,7 @@ pub enum ReelError {
     Network { detail: String },
     #[error("could not extract media from the response")]
     ParseFailed,
-    /// A post that is not a video (a TikTok photo slideshow).
+    /// Not possible for a photo post: opening one from TikTok, or downloading one.
     #[error("this kind of post is not supported yet")]
     Unsupported,
     /// A download could not be written (for example, the storage is full).

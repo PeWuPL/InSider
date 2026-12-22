@@ -73,6 +73,7 @@ pub(crate) fn parse_embed(html: &str, shortcode: &str) -> Result<ReelInfo, Embed
         music: None,
         media_id: None,
         comments_cursor: None,
+        slides: Vec::new(),
     })
 }
 
