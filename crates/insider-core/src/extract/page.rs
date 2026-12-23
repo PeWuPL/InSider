@@ -4,8 +4,9 @@
 //! Verified live (2026-12-12, logged out): the page embeds media data in
 //! `<script type="application/json" data-sjs>` blocks. The media object has
 //! `code`, `video_versions[{type,url}]`, `display_uri`, `caption.text` and
-//! `user.username`. Other User-Agents (Android Chrome, link-preview crawlers)
-//! get a generic shell without this data. Expect breakage.
+//! `user.username`. Photo posts have `image_versions2.candidates[{url}]` instead, per
+//! entry of `carousel_media` when there are several. Other User-Agents (Android Chrome,
+//! link-preview crawlers) get a generic shell without this data. Expect breakage.
 
 use crate::{Comment, CommentPage, Music, ReelInfo};
 use serde_json::Value;
@@ -18,13 +19,15 @@ pub(crate) enum PageError {
 
 pub(crate) fn parse_page(html: &str, shortcode: &str) -> Result<ReelInfo, PageError> {
     for block in json_blocks(html) {
-        if !block.contains("\"video_versions\"") {
+        if !block.contains("\"video_versions\"") && !block.contains("\"image_versions2\"") {
             continue;
         }
         let Ok(doc) = serde_json::from_str::<Value>(block) else {
             continue;
         };
-        if let Some(mut info) = find_media(&doc, shortcode) {
+        // Photos first: a carousel may hold videos, which are not the post itself.
+        let found = find_photos(&doc, shortcode).or_else(|| find_media(&doc, shortcode));
+        if let Some(mut info) = found {
             // The comments sit next to the media object, in the same block.
             let page = find_comments(&doc, shortcode);
             info.comments = page.comments;
@@ -52,6 +55,7 @@ fn is_http(u: &str) -> bool {
     url::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
 }
 
+/// The video post `shortcode`.
 fn find_media(v: &Value, shortcode: &str) -> Option<ReelInfo> {
     match v {
         Value::Object(o) => {
@@ -64,46 +68,99 @@ fn find_media(v: &Value, shortcode: &str) -> Option<ReelInfo> {
                     .filter_map(|x| x.get("url").and_then(Value::as_str))
                     .find(|u| is_http(u))
             {
-                let thumb = o
-                    .get("display_uri")
-                    .and_then(Value::as_str)
-                    .or_else(|| {
-                        v.pointer("/image_versions2/candidates/0/url")
-                            .and_then(Value::as_str)
-                    })
-                    .filter(|u| is_http(u));
                 return Some(ReelInfo {
-                    shortcode: shortcode.to_string(),
-                    url: crate::link::Link::Instagram {
-                        code: shortcode.to_string(),
-                    }
-                    .canonical(),
-                    video_headers: Default::default(),
                     video_url: video_url.to_string(),
-                    thumbnail_url: thumb.map(String::from),
-                    caption: v
-                        .pointer("/caption/text")
-                        .and_then(Value::as_str)
-                        .map(String::from),
-                    author: v
-                        .pointer("/user/username")
-                        .and_then(Value::as_str)
-                        .map(String::from),
                     duration_ms: o
                         .get("video_dash_manifest")
                         .and_then(Value::as_str)
                         .and_then(super::verify::manifest_duration_ms),
-                    comment_count: o.get("comment_count").and_then(Value::as_u64),
-                    comments: Vec::new(),
-                    media_id: o.get("pk").and_then(Value::as_str).map(String::from),
-                    comments_cursor: None,
-                    music: parse_music(o.get("clips_metadata")),
+                    ..post_info(v, shortcode)
                 });
             }
             o.values().find_map(|c| find_media(c, shortcode))
         }
         Value::Array(a) => a.iter().find_map(|c| find_media(c, shortcode)),
         _ => None,
+    }
+}
+
+/// The photo post `shortcode`: a carousel, or a single photo as one slide. The code must
+/// match exactly, because the page also lists the author's other posts.
+fn find_photos(v: &Value, shortcode: &str) -> Option<ReelInfo> {
+    match v {
+        Value::Object(o) => {
+            if o.get("code").and_then(Value::as_str) == Some(shortcode) {
+                let slides = slides(v);
+                if !slides.is_empty() {
+                    return Some(ReelInfo {
+                        slides,
+                        ..post_info(v, shortcode)
+                    });
+                }
+            }
+            o.values().find_map(|c| find_photos(c, shortcode))
+        }
+        Value::Array(a) => a.iter().find_map(|c| find_photos(c, shortcode)),
+        _ => None,
+    }
+}
+
+/// `media_type` of a single photo (2 is a video, 8 a carousel).
+const MEDIA_TYPE_PHOTO: u64 = 1;
+
+/// Image URLs of a post. A video inside a carousel is represented by its cover.
+fn slides(post: &Value) -> Vec<String> {
+    if let Some(items) = post.get("carousel_media").and_then(Value::as_array) {
+        return items
+            .iter()
+            .filter_map(|i| full_image(i).or_else(|| display_image(i)))
+            .map(String::from)
+            .collect();
+    }
+    // A video post without its video must fail, not turn into a still image.
+    if post.get("media_type").and_then(Value::as_u64) != Some(MEDIA_TYPE_PHOTO) {
+        return Vec::new();
+    }
+    full_image(post).map(String::from).into_iter().collect()
+}
+
+/// The first candidate is the full-size image.
+fn full_image(media: &Value) -> Option<&str> {
+    media
+        .pointer("/image_versions2/candidates/0/url")
+        .and_then(Value::as_str)
+        .filter(|u| is_http(u))
+}
+
+/// A reduced (640 px) image.
+fn display_image(media: &Value) -> Option<&str> {
+    media
+        .get("display_uri")
+        .and_then(Value::as_str)
+        .filter(|u| is_http(u))
+}
+
+/// What video and photo posts have in common; the media itself is left empty.
+fn post_info(v: &Value, shortcode: &str) -> ReelInfo {
+    let text = |path: &str| v.pointer(path).and_then(Value::as_str).map(String::from);
+    ReelInfo {
+        shortcode: shortcode.to_string(),
+        url: crate::link::Link::Instagram {
+            code: shortcode.to_string(),
+        }
+        .canonical(),
+        video_url: String::new(),
+        video_headers: Default::default(),
+        thumbnail_url: display_image(v).or_else(|| full_image(v)).map(String::from),
+        caption: text("/caption/text"),
+        author: text("/user/username"),
+        duration_ms: None,
+        comment_count: v.get("comment_count").and_then(Value::as_u64),
+        comments: Vec::new(),
+        music: parse_music(v.get("clips_metadata")),
+        media_id: text("/pk"),
+        comments_cursor: None,
+        slides: Vec::new(),
     }
 }
 
@@ -344,6 +401,68 @@ mod tests {
         let html = REEL.replace("comments_connection", "other_connection");
         let r = parse_page(&html, "Abc123XyZ_9").unwrap();
         assert!(r.comments.is_empty());
+    }
+
+    const CAROUSEL: &str = include_str!("../../tests/fixtures/page_carousel.html");
+
+    #[test]
+    fn parses_photo_carousel() {
+        let r = parse_page(CAROUSEL, "Car123XyZ_9").unwrap();
+        assert_eq!(
+            r.slides,
+            [
+                "https://scontent.example.invalid/img/1_full.jpg?a=1&b=2",
+                "https://scontent.example.invalid/img/2_cover.jpg",
+                "https://scontent.example.invalid/img/3_640.jpg",
+            ]
+        );
+        assert_eq!(r.video_url, "");
+        assert_eq!(r.duration_ms, None);
+        assert_eq!(r.music, None);
+        assert_eq!(r.url, "https://www.instagram.com/reel/Car123XyZ_9/");
+        assert_eq!(
+            r.thumbnail_url.as_deref(),
+            Some("https://scontent.example.invalid/img/1_640.jpg")
+        );
+        assert_eq!(r.caption.as_deref(), Some("three slides"));
+        assert_eq!(r.author.as_deref(), Some("some_user"));
+        assert_eq!(r.media_id.as_deref(), Some("77"));
+        assert_eq!(r.comment_count, Some(5));
+        assert_eq!(r.comments.len(), 1);
+        assert_eq!(r.comments_cursor.as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn carousel_without_any_video_is_parsed() {
+        let html = CAROUSEL.replace("video_versions", "other_versions");
+        assert_eq!(parse_page(&html, "Car123XyZ_9").unwrap().slides.len(), 3);
+    }
+
+    #[test]
+    fn listed_posts_without_slides_are_not_opened() {
+        // In the author's timeline: only a reduced cover is known.
+        assert_eq!(
+            parse_page(CAROUSEL, "Listed00001").unwrap_err(),
+            PageError::Malformed
+        );
+    }
+
+    #[test]
+    fn single_photo_is_one_slide_but_a_broken_video_is_not() {
+        let page = |media_type: u8| {
+            format!(
+                r#"<script type="application/json" data-sjs>{{"code":"P","media_type":{media_type},
+                "image_versions2":{{"candidates":[{{"url":"https://x.invalid/p.jpg"}}]}}}}</script>"#
+            )
+        };
+        let photo = parse_page(&page(1), "P").unwrap();
+        assert_eq!(photo.slides, ["https://x.invalid/p.jpg"]);
+        assert_eq!(parse_page(&page(2), "P").unwrap_err(), PageError::Malformed);
+    }
+
+    #[test]
+    fn a_reel_has_no_slides() {
+        assert!(parse_page(REEL, "Abc123XyZ_9").unwrap().slides.is_empty());
     }
 
     #[test]

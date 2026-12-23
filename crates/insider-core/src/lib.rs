@@ -23,6 +23,7 @@ pub struct ReelInfo {
     pub shortcode: String,
     /// Canonical link of the post, the one to store and share.
     pub url: String,
+    /// Empty for a photo post, which has `slides` instead.
     pub video_url: String,
     /// Request headers the player must send with `video_url` (TikTok needs a cookie).
     pub video_headers: HashMap<String, String>,
@@ -41,6 +42,8 @@ pub struct ReelInfo {
     pub media_id: Option<String>,
     /// Cursor of the next comment page (`fetch_more_comments`); None when the list is complete.
     pub comments_cursor: Option<String>,
+    /// Image URLs of a photo post, in order; empty for a video. They expire: never store them.
+    pub slides: Vec<String>,
 }
 
 /// One page of comments and where the next one starts.

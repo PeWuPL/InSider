@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import uniffi.insider_core.Comment
 import kotlinx.coroutines.CancellationException
@@ -117,25 +119,31 @@ internal fun CommentsSheet(reel: ReelInfo, onDismiss: () -> Unit) {
     }
 }
 
+/** Author and age above the text, the like count on the right. */
 @Composable
 private fun CommentRow(c: Comment, now: Long) {
-    Column {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(c.author ?: "unknown", style = MaterialTheme.typography.labelLarge)
-            c.createdAt?.let {
-                Text(
-                    formatAge(it.toLong(), now),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(c.author ?: "unknown", style = MaterialTheme.typography.labelLarge)
+                c.createdAt?.let {
+                    Text(
+                        formatAge(it.toLong(), now),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            if (c.likeCount > 0UL) {
-                Text(
-                    "♥ ${c.likeCount}",
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            // Set off from the author line, so the names stand out when scanning the list.
+            Text(
+                c.text, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+            )
         }
-        Text(c.text, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "♥ ${c.likeCount}",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp).semantics { contentDescription = "Likes: ${c.likeCount}" },
+        )
     }
 }
 

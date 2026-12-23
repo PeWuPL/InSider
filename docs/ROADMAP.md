@@ -10,7 +10,7 @@
 9. Caching, error UX, hardening (release build, signing and README done)
 10. Material 3 UI, i18n, settings (cross-cutting; start alongside 5–6)
 11. Comments: read a reel's public comments in the player (done; first batch embedded in the page only)
-12. Image slideshows with music (photo carousels with a song; spike first, then extractor and pager player)
+12. Photo posts: swipe through carousels and single photos (done; no sound, the logged-out page does not expose it)
 
 13. TikTok videos: playback, comments, saving (done; see FEATURES.md)
 

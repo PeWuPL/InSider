@@ -38,7 +38,7 @@ internal fun messageFor(t: Throwable): String = when (t) {
     is ReelException.RateLimited -> "The site is rate limiting requests, try again later."
     is ReelException.Network -> "Network error: ${t.detail}"
     is ReelException.ParseFailed -> "Could not extract the video from the site's response."
-    is ReelException.Unsupported -> "Photo posts are not supported yet."
+    is ReelException.Unsupported -> "This is not supported for this photo post yet."
     is ReelException.Storage -> "Could not write the file: ${t.detail}"
     is ReelException.Diagnosed -> "Could not load the reel: ${t.reason}.\nDetails: ${t.detail}"
     is ReelException.DurationMismatch ->
@@ -59,7 +59,11 @@ internal fun storeMessageFor(t: Throwable): String = when (t) {
 
 /** [online] metadata (comments, sound) while the downloaded file of [local] keeps playing. */
 internal fun withLocalVideo(online: ReelInfo, local: ReelInfo): ReelInfo =
-    online.copy(videoUrl = local.videoUrl, videoHeaders = local.videoHeaders, durationMs = null)
+    online.copy(
+        videoUrl = local.videoUrl, videoHeaders = local.videoHeaders, durationMs = null,
+        // The file is a video: a mixed carousel must not cover it with its slides.
+        slides = emptyList(),
+    )
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<UiState>(UiState.Idle)
@@ -117,7 +121,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val local = withContext(Dispatchers.IO) { downloadedCopy(link) }
                 val reel = local ?: withContext(Dispatchers.IO) { fetchReel(link) }
-                reelPlayer.play(reel.videoUrl, reel.videoHeaders, reel.durationMs?.toLong(), autoplay = foreground)
+                if (reel.slides.isEmpty()) {
+                    reelPlayer.play(reel.videoUrl, reel.videoHeaders, reel.durationMs?.toLong(), autoplay = foreground)
+                } else {
+                    // Photos only: drop the previous video, there is nothing to play.
+                    reelPlayer.stop()
+                }
                 _state.value = UiState.Ready(reel)
                 if (local != null) addOnlineDetails(link, local)
             } catch (e: CancellationException) {

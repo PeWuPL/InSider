@@ -124,6 +124,7 @@ fn parse_video(html: &str, id: &str) -> Result<ReelInfo, ReelError> {
         music: parse_music(item.get("music")),
         media_id: Some(id.to_string()),
         comments_cursor: None,
+        slides: Vec::new(),
     })
 }
 
