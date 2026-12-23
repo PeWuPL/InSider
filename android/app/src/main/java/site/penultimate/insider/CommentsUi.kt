@@ -135,7 +135,11 @@ private fun CommentRow(c: Comment, now: Long) {
                 )
             }
         }
-        Text(c.text, style = MaterialTheme.typography.bodyMedium)
+        // Set off from the author line, so the names stand out when scanning the list.
+        Text(
+            c.text, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+        )
     }
 }
 
