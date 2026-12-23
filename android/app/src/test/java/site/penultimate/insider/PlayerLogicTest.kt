@@ -56,13 +56,14 @@ class PlayerLogicTest {
     @Test fun onlineDetailsKeepTheDownloadedVideo() {
         val online = uniffi.insider_core.ReelInfo(
             "A", "https://a", "https://cdn/v", mapOf("Cookie" to "x"), null, "new", null, 1_000UL, 3UL,
-            emptyList(), null, "9", "cursor", emptyList(),
+            emptyList(), null, "9", "cursor", listOf("https://cdn/1.jpg"),
         )
         val local = online.copy(videoUrl = "file:///a.mp4", videoHeaders = emptyMap(), caption = "old")
         val merged = withLocalVideo(online, local)
         assertEquals("file:///a.mp4", merged.videoUrl)
         assertEquals(emptyMap<String, String>(), merged.videoHeaders)
         assertNull(merged.durationMs)
+        assertEquals(emptyList<String>(), merged.slides)
         assertEquals("new", merged.caption)
         assertEquals("cursor", merged.commentsCursor)
     }

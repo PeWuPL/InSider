@@ -59,7 +59,11 @@ internal fun storeMessageFor(t: Throwable): String = when (t) {
 
 /** [online] metadata (comments, sound) while the downloaded file of [local] keeps playing. */
 internal fun withLocalVideo(online: ReelInfo, local: ReelInfo): ReelInfo =
-    online.copy(videoUrl = local.videoUrl, videoHeaders = local.videoHeaders, durationMs = null)
+    online.copy(
+        videoUrl = local.videoUrl, videoHeaders = local.videoHeaders, durationMs = null,
+        // The file is a video: a mixed carousel must not cover it with its slides.
+        slides = emptyList(),
+    )
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<UiState>(UiState.Idle)

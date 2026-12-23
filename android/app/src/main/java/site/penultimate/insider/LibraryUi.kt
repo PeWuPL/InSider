@@ -192,11 +192,14 @@ internal fun SavedRow(
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DownloadMenuItems(
-                    downloaded = reel.localPath != null, percent = percent, close = { menu = false },
-                    onDownload = onDownload, onCancel = onCancelDownload,
-                    onRemove = onRemoveDownload, onGallery = onSaveToGallery,
-                )
+                // Photos cannot be downloaded; a file or a running download can still be managed.
+                if (!reel.isPhotos || reel.localPath != null || percent != null) {
+                    DownloadMenuItems(
+                        downloaded = reel.localPath != null, percent = percent, close = { menu = false },
+                        onDownload = onDownload, onCancel = onCancelDownload,
+                        onRemove = onRemoveDownload, onGallery = onSaveToGallery,
+                    )
+                }
                 if (collection != null) {
                     DropdownMenuItem(
                         text = { Text("Remove from ${collection.name}") },

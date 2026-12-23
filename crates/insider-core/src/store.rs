@@ -36,6 +36,8 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX collection_reel_by_reel ON collection_reel(shortcode);",
     // 2: thumbnails kept on the device
     "ALTER TABLE reel ADD COLUMN local_thumbnail TEXT;",
+    // 3: photo posts, which have no video to download
+    "ALTER TABLE reel ADD COLUMN is_photos INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -52,6 +54,8 @@ pub struct SavedReel {
     pub local_path: Option<String>,
     /// The thumbnail kept on the device, when there is one.
     pub local_thumbnail: Option<String>,
+    /// A photo post: there is no video to download.
+    pub is_photos: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -107,11 +111,12 @@ fn saved_reel(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedReel> {
         saved_at: row.get(5)?,
         local_path: existing(row.get(6)?),
         local_thumbnail: existing(row.get(7)?),
+        is_photos: row.get(8)?,
     })
 }
 
 const REEL_COLUMNS: &str = "r.shortcode, r.url, r.author, r.caption, r.thumbnail_url, r.saved_at, \
-     r.local_path, r.local_thumbnail";
+     r.local_path, r.local_thumbnail, r.is_photos";
 
 fn remove_file(path: Option<String>) {
     let Some(path) = path else { return };
@@ -177,17 +182,18 @@ impl Store {
             detail: e.to_string(),
         })?;
         self.db().execute(
-            "INSERT INTO reel (shortcode, url, author, caption, thumbnail_url, saved_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, strftime('%s','now'))
+            "INSERT INTO reel (shortcode, url, author, caption, thumbnail_url, is_photos, saved_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%s','now'))
              ON CONFLICT(shortcode) DO UPDATE SET
                 url = excluded.url, author = excluded.author, caption = excluded.caption,
-                thumbnail_url = excluded.thumbnail_url",
+                thumbnail_url = excluded.thumbnail_url, is_photos = excluded.is_photos",
             params![
                 reel.shortcode,
                 url,
                 reel.author,
                 reel.caption,
-                reel.thumbnail_url
+                reel.thumbnail_url,
+                !reel.slides.is_empty()
             ],
         )?;
         Ok(())
@@ -574,7 +580,22 @@ mod tests {
         let s = Store {
             conn: Mutex::new(c),
         };
-        assert_eq!(s.list_saved(None).unwrap()[0].local_thumbnail, None);
+        let saved = &s.list_saved(None).unwrap()[0];
+        assert_eq!(saved.local_thumbnail, None);
+        assert!(!saved.is_photos);
+    }
+
+    #[test]
+    fn photo_posts_are_marked() {
+        let s = Store::in_memory();
+        // Saved before photo posts were known: saving again marks it.
+        s.save_reel(reel("A")).unwrap();
+        let is_photos = || s.get_saved("A".into()).unwrap().unwrap().is_photos;
+        assert!(!is_photos());
+        let mut photos = reel("A");
+        photos.slides = vec!["https://cdn.example/1.jpg".into()];
+        s.save_reel(photos).unwrap();
+        assert!(is_photos());
     }
 
     #[test]
